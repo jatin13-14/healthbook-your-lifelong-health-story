@@ -1,16 +1,18 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { FileText, Stethoscope, Pill, Syringe, Activity, ArrowLeft, Trash2, Loader2 } from "lucide-react";
+import { FileText, Stethoscope, Pill, Syringe, Activity, ArrowLeft, Trash2, Loader2, ExternalLink, Paperclip, Calendar, FileStack } from "lucide-react";
 import { useHealthRecords } from "@/hooks/useHealthRecords";
 import { useToast } from "@/hooks/use-toast";
 
-const iconMap: Record<string, any> = {
+const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
   "Doctor Visit": Stethoscope,
   "Lab Report": FileText,
   "Prescription": Pill,
   "Vaccination": Syringe,
   "Vitals": Activity,
 };
+
+const dateOpts: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
 
 export default function RecordsView({ onBack }: { onBack: () => void }) {
   const { records, isLoading, deleteRecord } = useHealthRecords();
@@ -20,8 +22,9 @@ export default function RecordsView({ onBack }: { onBack: () => void }) {
     try {
       await deleteRecord.mutateAsync(id);
       toast({ title: "Record deleted" });
-    } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Something went wrong";
+      toast({ title: "Error", description: msg, variant: "destructive" });
     }
   };
 
@@ -36,35 +39,66 @@ export default function RecordsView({ onBack }: { onBack: () => void }) {
       ) : records.length === 0 ? (
         <p className="py-12 text-center text-muted-foreground">No records yet. Add your first health record!</p>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {records.map((r) => {
             const Icon = iconMap[r.type] || FileText;
             return (
-              <div key={r.id} className="flex items-start gap-4 rounded-xl border bg-card p-4 transition-all hover:shadow-card">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-primary bg-accent">
-                  <Icon className="h-4 w-4 text-primary" />
-                </div>
-                <div className="flex-1">
-                  <div className="flex items-center justify-between mb-1">
-                    <h3 className="font-heading text-sm font-bold">{r.title}</h3>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="secondary" className="text-xs">{r.type}</Badge>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleDelete(r.id)}>
-                        <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                      </Button>
-                    </div>
+              <div key={r.id} className="rounded-xl border bg-card p-4 transition-all hover:shadow-card">
+                <div className="flex items-start gap-4">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-primary bg-accent">
+                    <Icon className="h-5 w-5 text-primary" />
                   </div>
-                  {r.description != null && r.description !== "" && (
-                    <p className="text-sm text-muted-foreground">{r.description}</p>
-                  )}
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    {new Date(r.record_date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
-                  </span>
-                  {r.file_url && (
-                    <a href={r.file_url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-xs text-primary hover:underline">
-                      View attachment →
-                    </a>
-                  )}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <h3 className="font-heading text-base font-bold">{r.title}</h3>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="secondary" className="text-xs">{r.type}</Badge>
+                        <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => handleDelete(r.id)}>
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                      </div>
+                    </div>
+                    <dl className="grid gap-2 text-sm">
+                      <div className="flex items-start gap-2">
+                        <dt className="text-muted-foreground shrink-0 w-24">Record date</dt>
+                        <dd className="flex items-center gap-1.5">
+                          <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
+                          {new Date(r.record_date).toLocaleDateString("en-US", dateOpts)}
+                        </dd>
+                      </div>
+                      <div className="flex items-start gap-2">
+                        <dt className="text-muted-foreground shrink-0 w-24">Added on</dt>
+                        <dd>{new Date(r.created_at).toLocaleDateString("en-US", dateOpts)}</dd>
+                      </div>
+                      {(r.description != null && r.description !== "") && (
+                        <div className="flex items-start gap-2">
+                          <dt className="text-muted-foreground shrink-0 w-24">Description</dt>
+                          <dd className="text-muted-foreground whitespace-pre-wrap">{r.description}</dd>
+                        </div>
+                      )}
+                      <div className="flex items-start gap-2">
+                        <dt className="text-muted-foreground shrink-0 w-24 flex items-center gap-1">
+                          <FileStack className="h-3.5 w-3.5" /> Document
+                        </dt>
+                        <dd>
+                          {r.file_url ? (
+                            <a
+                              href={r.file_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-md border bg-muted/50 px-2.5 py-1.5 text-primary hover:bg-muted transition-colors"
+                            >
+                              <Paperclip className="h-3.5 w-3.5" />
+                              <span>View / download document</span>
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          ) : (
+                            <span className="text-muted-foreground">No document uploaded</span>
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
                 </div>
               </div>
             );

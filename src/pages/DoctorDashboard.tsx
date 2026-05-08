@@ -2,6 +2,7 @@ import DashboardLayout from "@/components/layout/DashboardLayout";
 import { useAuth } from "@/hooks/useAuth";
 import { Routes, Route } from "react-router-dom";
 import { User, Users, Award, Building2, Settings } from "lucide-react";
+import PatientsList from "./PatientsList";
 
 function PlaceholderPage({ title, icon: Icon }: { title: string; icon: any }) {
   return (
@@ -24,7 +25,7 @@ export default function DoctorDashboard() {
     <DashboardLayout role="doctor">
       <Routes>
         <Route path="profile" element={<PlaceholderPage title="Doctor Profile" icon={User} />} />
-        <Route path="patients" element={<PlaceholderPage title="Patients" icon={Users} />} />
+        <Route path="patients" element={<PatientsList />} />
         <Route path="certificates" element={<PlaceholderPage title="Certificates" icon={Award} />} />
         <Route path="clinic" element={<PlaceholderPage title="Clinic & Hospital" icon={Building2} />} />
         <Route path="settings" element={<PlaceholderPage title="Settings" icon={Settings} />} />

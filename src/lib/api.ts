@@ -345,3 +345,17 @@ export async function createPatientAccount(payload: CreatePatientAccountPayload)
   }
   return data as { ok: boolean; user_id?: string };
 }
+
+// --- Patients list (for doctor / admin; includes assigned_doctor when set) ---
+export interface PatientListApi {
+  patient_id: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  contact: string | null;
+  assigned_doctor: { doctor_id: string; name: string } | null;
+}
+
+export async function apiPatientsList(userId: string): Promise<PatientListApi[]> {
+  return dataApiRequest<PatientListApi[]>("GET", "/api/patients/", userId);
+}
