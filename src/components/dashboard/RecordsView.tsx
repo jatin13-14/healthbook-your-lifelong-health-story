@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import MedicalReportScanner from "@/components/dashboard/MedicalReportScanner";
 import { Button } from "@/components/ui/button";
-import { FileText, Stethoscope, Pill, Syringe, Activity, ArrowLeft, Trash2, Loader2, ExternalLink, Paperclip, Calendar, FileStack } from "lucide-react";
+import { FileText, Stethoscope, Pill, Syringe, Activity, ArrowLeft, Trash2, Loader2, ExternalLink, Paperclip, Calendar, FileStack, ScanSearch } from "lucide-react";
 import { useHealthRecords } from "@/hooks/useHealthRecords";
 import { useToast } from "@/hooks/use-toast";
 
@@ -17,6 +19,7 @@ const dateOpts: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", y
 export default function RecordsView({ onBack }: { onBack: () => void }) {
   const { records, isLoading, deleteRecord } = useHealthRecords();
   const { toast } = useToast();
+  const [scanningRecord, setScanningRecord] = useState<{ id: string; title: string; fileUrl: string } | null>(null);
 
   const handleDelete = async (id: string) => {
     try {
