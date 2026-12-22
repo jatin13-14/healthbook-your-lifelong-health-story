@@ -1,246 +1,862 @@
-import { useAuth } from "@/hooks/useAuth";
-import { User } from "lucide-react";
-import { useState, useRef } from "react";
-import { Input } from "@/components/ui/input";
+import { useEffect, useState } from "react";
 
-// ✅ Strong Type Definition
+import {
+  Avatar,
+  Button,
+  Card,
+  Col,
+  DatePicker,
+  Form,
+  Input,
+  Row,
+  Select,
+  Upload,
+  message,
+} from "antd";
+
+import {
+  UploadOutlined,
+  UserOutlined,
+} from "@ant-design/icons";
+
+import dayjs from "dayjs";
+
+import { useAuth } from "@/hooks/useAuth";
+import UploadImage from "@/components/imageuploader/UploadImage";
+import { getAuthToken } from "@/lib/api";
+
+const { TextArea } = Input;
+
 type PatientForm = {
-  full_name: string;
+  profile_pic?: any[];
+  first_name: string;
+  last_name: string;
   email: string;
-  dob: string;
+  dob: any;
   gender: string;
+  age_years: string;
+  age_months: string;
   contact: string;
-  patient_id: string;
-  chronic_diseases: string;
-  past_illnesses: string;
+
+  area: string;
+  street: string;
+  city: string;
+  state: string;
+  pincode: string;
+
+  id_name: string;
+  id_number: string;
+  id_photo?: File | null;
+
+  chronic_disease: string;
+  past_illness: string;
   surgeries: string;
   allergies: string;
-  medications: string;
-  diagnoses: string;
-  vaccinations: string;
-  procedures: string;
-  dnr: boolean;
-  critical_alerts: string;
-  insurance_provider: string;
-  insurance_policy: string;
+  diagnosis: string;
+
+  vaccine_name: string;
+  vaccine_file?: File | null;
+
+  insurance: string;
+  provider: string;
+  policy_holder_name: string;
+  policy_file?: File | null;
+
+  doctor_name: string;
+  clinic_name: string;
+  location: string;
+
+  disabled: string;
+  disability_specify: string;
+};
+
+const initialForm: PatientForm = {
+  profile_pic: null,
+
+  first_name: "",
+  last_name: "",
+  email: "",
+  dob: null,
+  gender: "",
+  age_years: "",
+  age_months: "",
+  contact: "",
+
+  area: "",
+  street: "",
+  city: "",
+  state: "",
+  pincode: "",
+
+  id_name: "",
+  id_number: "",
+  id_photo: null,
+
+  chronic_disease: "",
+  past_illness: "",
+  surgeries: "",
+  allergies: "",
+  diagnosis: "",
+
+  vaccine_name: "",
+  vaccine_file: null,
+
+  insurance: "",
+  provider: "",
+  policy_holder_name: "",
+  policy_file: null,
+
+  doctor_name: "",
+  clinic_name: "",
+  location: "",
+
+  disabled: "",
+  disability_specify: "",
 };
 
 export default function PatientProfile() {
   const { user } = useAuth();
+  const [form] = Form.useForm<any>();
 
-  const [isEditing, setIsEditing] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const reportRef = useRef<HTMLInputElement | null>(null);
-  const insuranceRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (user) {
+      const fullName =
+        user?.user_metadata?.full_name || "";
 
-  const [form, setForm] = useState<PatientForm>({
-    full_name: user?.user_metadata?.full_name || "",
-    email: user?.email || "",
-    dob: "",
-    gender: "",
-    contact: "",
-    patient_id: "",
-    chronic_diseases: "",
-    past_illnesses: "",
-    surgeries: "",
-    allergies: "",
-    medications: "",
-    diagnoses: "",
-    vaccinations: "",
-    procedures: "",
-    dnr: false,
-    critical_alerts: "",
-    insurance_provider: "",
-    insurance_policy: "",
-  });
+      const nameParts = fullName.trim().split(" ");
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value, type, checked } = e.target;
+      const firstName = nameParts[0] || "";
 
-    setForm((prev) => ({
-      ...prev,
-      [name]: type === "checkbox" ? checked : value,
-    }));
-  };
+      const lastName =
+        nameParts.length > 1
+          ? nameParts.slice(1).join(" ")
+          : "";
 
-  const handleSave = async () => {
+      form.setFieldsValue({
+        email: user.email || "",
+        first_name: firstName,
+        last_name: lastName,
+      });
+    }
+  }, [user, form]);
+
+  const handleSave = async (values: PatientForm) => {
     try {
       setLoading(true);
 
       const formData = new FormData();
+      console.log(formData)
 
-      // ✅ Safe FormData append
-      Object.entries(form).forEach(([key, value]) => {
-        formData.append(key, String(value));
+      // BASIC VALUES
+      Object.entries(values).forEach(([key, value]) => {
+        if (
+          value !== undefined &&
+          value !== null &&
+          value !== ""
+        ) {
+          // DATE FORMAT
+          if (key === "dob") {
+            formData.append(
+              key,
+              dayjs(value).format("YYYY-MM-DD")
+            );
+          }
+
+          // FILE UPLOADS
+          else if (
+            key === "id_photo" ||
+            key === "vaccine_file" ||
+            key === "policy_file"
+          ) {
+            const file =
+              value?.fileList?.[0]?.originFileObj;
+
+            if (file) {
+              formData.append(key, file);
+            }
+          }
+
+          // NORMAL VALUES
+          else {
+            formData.append(key, value as string);
+          }
+        }
       });
 
-      // ✅ Reports upload
-      if (reportRef.current?.files) {
-        Array.from(reportRef.current.files).forEach((file) => {
-          formData.append("reports", file);
-        });
-      }
+      // PROFILE PIC
+      const profilePic =
+        values?.profile_pic?.[0]
+          ?.originFileObj;
 
-      // ✅ Insurance doc upload
-      if (insuranceRef.current?.files?.[0]) {
-        formData.append("insurance_doc", insuranceRef.current.files[0]);
-      }
+      // TOKEN
+      const token = getAuthToken();
+      if (!token) throw new Error("Please sign in again before saving your profile.");
 
-      const response = await fetch("/update-profile", {
-        method: "POST",
-        body: formData,
-      });
+      const response = await fetch(
+        "/api/patient-profile/",
+        {
+          method: "POST",
 
-      if (!response.ok) throw new Error("Update failed");
+          headers: {
+            Authorization: `Token ${token}`,
+          },
+
+          body: formData,
+        }
+      );
 
       const data = await response.json();
-      console.log("Updated:", data);
 
-      setIsEditing(false);
-    } catch (err) {
-      console.error(err);
-      alert("Failed to update profile");
+      if (!response.ok) {
+        console.log(data);
+
+        throw new Error(
+          data?.message ||
+          "Failed to update profile"
+        );
+      }
+
+      console.log("PROFILE UPDATED:", data);
+
+      message.success(
+        "Profile updated successfully"
+      );
+    } catch (error) {
+      console.error(error);
+
+      message.error(
+        "Failed to update profile"
+      );
     } finally {
       setLoading(false);
     }
   };
 
-  const Section = ({
-    title,
-    children,
-  }: {
-    title: string;
-    children: React.ReactNode;
-  }) => (
-    <div className="border rounded-xl p-4 bg-muted/20 space-y-4">
-      <h2 className="font-semibold text-lg">{title}</h2>
-      {children}
-    </div>
-  );
-
-  const Field = ({
-    label,
-    ...props
-  }: {
-    label: string;
-  } & React.ComponentProps<typeof Input>) => (
-    <div className="space-y-1">
-      <label className="text-xs text-muted-foreground">{label}</label>
-      <Input {...props} />
-    </div>
-  );
-
   return (
-    <div className="container py-8 max-w-4xl">
+    <div
+      style={{
+        maxWidth: "1200px",
+        margin: "0 auto",
+        padding: "32px 20px",
+      }}
+    >
 
-      {/* Header */}
-      <div className="flex justify-between items-center mb-6">
-        <div className="flex items-center gap-3">
-          <User className="h-6 w-6 text-primary" />
-          <h1 className="text-2xl font-bold">My Profile</h1>
-        </div>
-
-        {!isEditing && (
-          <button
-            onClick={() => setIsEditing(true)}
-            className="bg-primary text-white px-4 py-2 rounded-lg"
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={initialForm}
+        onFinish={handleSave}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "center",
+            marginBottom: 32,
+          }}
+        >
+          <Form.Item
+            name="profile_pic"
+            valuePropName="fileList"
+            getValueFromEvent={(e) => e?.fileList}
+            style={{ marginBottom: 0 }}
           >
-            Edit Profile
-          </button>
-        )}
-      </div>
-
-      {/* VIEW MODE */}
-      {!isEditing && (
-        <div className="border rounded-xl p-6 bg-card shadow space-y-2">
-          <p><b>Name:</b> {form.full_name || "Not set"}</p>
-          <p><b>Email:</b> {form.email}</p>
+            <UploadImage />
+          </Form.Item>
         </div>
-      )}
+        {/* BASIC INFO */}
+        <Card
+          title="Basic Info"
+          style={{ marginBottom: 24 }}
+        >
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="First Name"
+                name="first_name"
+                rules={[
+                  {
+                    required: true,
+                    message:
+                      "First name is required",
+                  },
+                  {
+                    pattern: /^[A-Za-z ]+$/,
+                    message:
+                      "Only alphabets allowed",
+                  },
+                ]}
+              >
+                <Input placeholder="Enter first name" />
+              </Form.Item>
+            </Col>
 
-      {/* EDIT MODE */}
-      {isEditing && (
-        <div className="space-y-6">
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Last Name"
+                name="last_name"
+                rules={[
+                  {
+                    required: true,
+                    message:
+                      "Last name is required",
+                  },
+                  {
+                    pattern: /^[A-Za-z ]+$/,
+                    message:
+                      "Only alphabets allowed",
+                  },
+                ]}
+              >
+                <Input placeholder="Enter last name" />
+              </Form.Item>
+            </Col>
 
-          <Section title="Basic Info">
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="Full Name" name="full_name" value={form.full_name} onChange={handleChange} />
-              <Field label="DOB" type="date" name="dob" value={form.dob} onChange={handleChange} />
-              <Field label="Gender" name="gender" value={form.gender} onChange={handleChange} />
-              <Field label="Contact" name="contact" value={form.contact} onChange={handleChange} />
-              <Field label="Patient ID" name="patient_id" value={form.patient_id} onChange={handleChange} />
-            </div>
-          </Section>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Email"
+                name="email"
+                rules={[
+                  {
+                    type: "email",
+                    message:
+                      "Enter valid email",
+                  },
+                ]}
+              >
+                <Input placeholder="Enter email" />
+              </Form.Item>
+            </Col>
 
-          <Section title="Medical History">
-            <Field label="Chronic Diseases" name="chronic_diseases" onChange={handleChange} />
-            <Field label="Past Illnesses" name="past_illnesses" onChange={handleChange} />
-            <Field label="Surgeries" name="surgeries" onChange={handleChange} />
-          </Section>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Date of Birth"
+                name="dob"
+                rules={[
+                  {
+                    required: true,
+                    message:
+                      "Date of birth is required",
+                  },
+                ]}
+              >
+                <DatePicker
+                  style={{ width: "100%" }}
+                />
+              </Form.Item>
+            </Col>
 
-          <Section title="Allergies">
-            <Field label="Allergies" name="allergies" onChange={handleChange} />
-          </Section>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Gender"
+                name="gender"
+                rules={[
+                  {
+                    required: true,
+                    message:
+                      "Gender is required",
+                  },
+                ]}
+              >
+                <Select
+                  placeholder="Select gender"
+                  options={[
+                    {
+                      label: "Male",
+                      value: "male",
+                    },
+                    {
+                      label: "Female",
+                      value: "female",
+                    },
+                    {
+                      label: "Other",
+                      value: "other",
+                    },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
 
-          <Section title="Medications">
-            <Field label="Medications" name="medications" onChange={handleChange} />
-          </Section>
+            <Col xs={12} md={12}>
+              <Form.Item
+                label="Age"
+                name="age_years"
+                rules={[
+                  {
+                    required: true,
+                    message: "Required",
+                  },
+                  {
+                    pattern: /^[0-9]+$/,
+                    message:
+                      "Only positive numbers",
+                  },
+                ]}
+              >
+                <Input placeholder="Years" />
+              </Form.Item>
+            </Col>
 
-          <Section title="Diagnoses">
-            <Field label="Diagnoses" name="diagnoses" onChange={handleChange} />
-          </Section>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Contact"
+                name="contact"
+                rules={[
+                  {
+                    required: true,
+                    message:
+                      "Contact is required",
+                  },
+                  {
+                    pattern: /^[0-9]{10}$/,
+                    message:
+                      "Enter valid 10 digit number",
+                  },
+                ]}
+              >
+                <Input
+                  maxLength={10}
+                  placeholder="Enter contact number"
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+        </Card>
 
-          <Section title="Test Reports">
-            <Input ref={reportRef} type="file" multiple accept=".pdf,image/*" />
-          </Section>
+        {/* ADDRESS SECTION */}
+        <Card
+          title="Address Info"
+          style={{ marginBottom: 24 }}
+        >
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Area"
+                name="area"
+                rules={[
+                  {
+                    required: true,
+                    message: "Area is required",
+                  },
+                ]}
+              >
+                <Input placeholder="Enter area" />
+              </Form.Item>
+            </Col>
 
-          <Section title="Vaccinations">
-            <Field label="Vaccinations" name="vaccinations" onChange={handleChange} />
-          </Section>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Street"
+                name="street"
+                rules={[
+                  {
+                    required: true,
+                    message:
+                      "Street is required",
+                  },
+                ]}
+              >
+                <Input placeholder="Enter street" />
+              </Form.Item>
+            </Col>
 
-          <Section title="Procedures">
-            <Field label="Procedures" name="procedures" onChange={handleChange} />
-          </Section>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="City"
+                name="city"
+                rules={[
+                  {
+                    required: true,
+                    message: "City is required",
+                  },
+                ]}
+              >
+                <Select
+                  placeholder="Select city"
+                  options={[
+                    {
+                      label: "Bangalore",
+                      value: "bangalore",
+                    },
+                    {
+                      label: "Mumbai",
+                      value: "mumbai",
+                    },
+                    {
+                      label: "Delhi",
+                      value: "delhi",
+                    },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
 
-          <Section title="Emergency">
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                name="dnr"
-                checked={form.dnr}
-                onChange={handleChange}
-              />
-              DNR
-            </label>
-            <Field label="Critical Alerts" name="critical_alerts" onChange={handleChange} />
-          </Section>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="State"
+                name="state"
+                rules={[
+                  {
+                    required: true,
+                    message:
+                      "State is required",
+                  },
+                ]}
+              >
+                <Select
+                  placeholder="Select state"
+                  options={[
+                    {
+                      label: "Karnataka",
+                      value: "karnataka",
+                    },
+                    {
+                      label: "Maharashtra",
+                      value: "maharashtra",
+                    },
+                    {
+                      label: "Delhi",
+                      value: "delhi",
+                    },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
 
-          <Section title="Insurance">
-            <Field label="Provider" name="insurance_provider" onChange={handleChange} />
-            <Field label="Policy Number" name="insurance_policy" onChange={handleChange} />
-            <Input ref={insuranceRef} type="file" accept=".pdf,image/*" />
-          </Section>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Pincode"
+                name="pincode"
+                rules={[
+                  {
+                    required: true,
+                    message:
+                      "Pincode is required",
+                  },
+                ]}
+              >
+                <Input placeholder="Enter pincode" />
+              </Form.Item>
+            </Col>
+          </Row>
+        </Card>
 
-          <div className="flex gap-4">
-            <button
-              onClick={handleSave}
-              disabled={loading}
-              className="bg-primary text-white px-6 py-2 rounded-lg"
-            >
-              {loading ? "Saving..." : "Save"}
-            </button>
+        {/* IDENTITY PROOF */}
+        <Card
+          title="Identity Proof Info"
+          style={{ marginBottom: 24 }}
+        >
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="ID Name"
+                name="id_name"
+                rules={[
+                  {
+                    required: true,
+                    message:
+                      "ID name is required",
+                  },
+                ]}
+              >
+                <Select
+                  placeholder="Select ID"
+                  options={[
+                    {
+                      label: "Aadhar Card",
+                      value: "aadhar",
+                    },
+                    {
+                      label: "PAN Card",
+                      value: "pan",
+                    },
+                    {
+                      label: "Passport",
+                      value: "passport",
+                    },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
 
-            <button
-              onClick={() => setIsEditing(false)}
-              className="border px-6 py-2 rounded-lg"
-            >
-              Cancel
-            </button>
-          </div>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="ID Number"
+                name="id_number"
+                rules={[
+                  {
+                    required: true,
+                    message:
+                      "ID number is required",
+                  },
+                ]}
+              >
+                <Input placeholder="Enter ID number" />
+              </Form.Item>
+            </Col>
 
+            <Col xs={24}>
+              <Form.Item
+                label="ID Photo"
+                name="id_photo"
+                valuePropName="fileList"
+                getValueFromEvent={(e) => e?.fileList}
+                // rules={[
+                //   {
+                //     required: true,
+                //     message:
+                //       "ID photo is required",
+                //   },
+                // ]}
+              >
+                <UploadImage />
+
+              </Form.Item>
+            </Col>
+          </Row>
+        </Card>
+
+        {/* MEDICAL HISTORY */}
+        <Card
+          title="Medical History Info"
+          style={{ marginBottom: 24 }}
+        >
+          <Form.Item
+            label="Chronic Disease"
+            name="chronic_disease"
+          >
+            <TextArea
+              rows={4}
+              placeholder="Write in bullet points"
+            />
+          </Form.Item>
+
+          <Form.Item
+            label="Past Illness"
+            name="past_illness"
+          >
+            <TextArea
+              rows={4}
+              placeholder="Write in bullet points"
+            />
+          </Form.Item>
+
+          <Form.Item
+            label="Surgeries"
+            name="surgeries"
+          >
+            <TextArea
+              rows={4}
+              placeholder="Write in bullet points"
+            />
+          </Form.Item>
+
+          <Form.Item
+            label="Allergies"
+            name="allergies"
+          >
+            <TextArea
+              rows={4}
+              placeholder="Write in bullet points"
+            />
+          </Form.Item>
+
+          <Form.Item
+            label="Diagnosis"
+            name="diagnosis"
+          >
+            <TextArea
+              rows={4}
+              placeholder="Write in bullet points"
+            />
+          </Form.Item>
+        </Card>
+
+        {/* VACCINATION */}
+        <Card
+          title="Vaccination Info"
+          style={{ marginBottom: 24 }}
+        >
+          <Form.Item
+            label="Name"
+            name="vaccine_name"
+          >
+            <Input placeholder="Enter vaccine name" />
+          </Form.Item>
+
+          <Form.Item
+            label="Vaccine File"
+            name="vaccine_file"
+          >
+            <Upload beforeUpload={() => false}>
+              <Button
+                icon={<UploadOutlined />}
+              >
+                Upload Vaccine File
+              </Button>
+            </Upload>
+          </Form.Item>
+        </Card>
+
+        {/* INSURANCE */}
+        <Card
+          title="Insurance Info"
+          style={{ marginBottom: 24 }}
+        >
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Insurance"
+                name="insurance"
+              >
+                <Select
+                  placeholder="Select option"
+                  options={[
+                    {
+                      label: "Yes",
+                      value: "yes",
+                    },
+                    {
+                      label: "No",
+                      value: "no",
+                    },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
+
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Provider"
+                name="provider"
+              >
+                <Input placeholder="Provider name" />
+              </Form.Item>
+            </Col>
+
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Policy Holder Name"
+                name="policy_holder_name"
+              >
+                <Input placeholder="Policy holder name" />
+              </Form.Item>
+            </Col>
+
+            <Col xs={24}>
+              <Form.Item
+                label="Policy File"
+                name="policy_file"
+              >
+                <Upload beforeUpload={() => false}>
+                  <Button
+                    icon={<UploadOutlined />}
+                  >
+                    Upload Policy File
+                  </Button>
+                </Upload>
+              </Form.Item>
+            </Col>
+          </Row>
+        </Card>
+
+        {/* CURRENT CONSULTATION */}
+        <Card
+          title="Current Consultation Info"
+          style={{ marginBottom: 24 }}
+        >
+          <Row gutter={16}>
+            <Col xs={24} md={8}>
+              <Form.Item
+                label="Dr. Name"
+                name="doctor_name"
+              >
+                <Input placeholder="Doctor name" />
+              </Form.Item>
+            </Col>
+
+            <Col xs={24} md={8}>
+              <Form.Item
+                label="Clinic Name"
+                name="clinic_name"
+              >
+                <Input placeholder="Clinic name" />
+              </Form.Item>
+            </Col>
+
+            <Col xs={24} md={8}>
+              <Form.Item
+                label="Location"
+                name="location"
+              >
+                <Input placeholder="Location" />
+              </Form.Item>
+            </Col>
+          </Row>
+        </Card>
+
+        {/* DISABILITIES */}
+        <Card
+          title="Disabilities"
+          style={{ marginBottom: 24 }}
+        >
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Disabled"
+                name="disabled"
+              >
+                <Select
+                  placeholder="Select option"
+                  options={[
+                    {
+                      label: "Yes",
+                      value: "yes",
+                    },
+                    {
+                      label: "No",
+                      value: "no",
+                    },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
+
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Specify"
+                name="disability_specify"
+              >
+                <Input placeholder="Specify disability" />
+              </Form.Item>
+            </Col>
+          </Row>
+        </Card>
+
+        {/* BUTTONS */}
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            gap: 12,
+          }}
+        >
+          <Button size="large">
+            Cancel
+          </Button>
+
+          <Button
+            type="primary"
+            htmlType="submit"
+            loading={loading}
+            size="large"
+          >
+            Save Changes
+          </Button>
         </div>
-      )}
+      </Form>
     </div>
   );
 }

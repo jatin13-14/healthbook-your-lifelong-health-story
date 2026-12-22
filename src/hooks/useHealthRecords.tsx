@@ -3,6 +3,7 @@ import {
   apiHealthRecordsList,
   apiHealthRecordCreate,
   apiHealthRecordDelete,
+  apiHealthRecordUpload,
 } from "@/lib/api";
 import { useAuth } from "./useAuth";
 
@@ -52,7 +53,6 @@ export function useHealthRecords() {
   return { records: query.data ?? [], isLoading: query.isLoading, addRecord, deleteRecord };
 }
 
-/** File upload: not implemented (backend can add POST /api/health-records/upload/ later). Returns null so record is saved without file_url. */
-export async function uploadMedicalFile(_userId: string, _file: File): Promise<string | null> {
-  return null;
+export async function uploadMedicalFile(userId: string, file: File): Promise<string> {
+  return apiHealthRecordUpload(userId, file);
 }

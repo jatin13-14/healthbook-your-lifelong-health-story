@@ -106,7 +106,7 @@ export default function AddRecordDialog() {
               onClick={() => fileRef.current?.click()}
             >
               <Upload className="h-4 w-4 text-muted-foreground" />
-              <span className="text-sm text-muted-foreground">{file ? file.name : "Upload lab report, prescription, etc."}</span>
+              <span className="text-sm text-muted-foreground">{file ? file.name : "PDF, JPG, PNG, or WEBP (up to 15 MB)"}</span>
               <input ref={fileRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
             </div>
           </div>

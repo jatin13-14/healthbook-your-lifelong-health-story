@@ -8,6 +8,7 @@ import { motion } from "framer-motion";
 import { useToast } from "@/hooks/use-toast";
 import { createPatientAccount, login, setAuthToken, type ApiError } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
+import { DEMO_PASSWORD } from "@/lib/demo";
 
 type AuthMode = "signup" | "signin";
 
@@ -205,6 +206,7 @@ export default function Login() {
           {/* Sign In form */}
           {mode === "signin" && (
             <form className="space-y-4" onSubmit={handleSignIn}>
+              {import.meta.env.DEV && <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground"><strong className="text-foreground">Local demo:</strong> patient@healthbook.demo · {DEMO_PASSWORD}</div>}
               <div>
                 <Label htmlFor="signin-email">Email</Label>
                 <div className="relative mt-1">

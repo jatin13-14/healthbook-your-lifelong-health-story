@@ -60,21 +60,35 @@ This project is built with:
 - shadcn-ui
 - Tailwind CSS
 
-## Sign up flow
+## Local development
 
-Sign up uses Supabase Auth and the Django backend: the frontend calls `supabase.auth.signUp()`, then `POST /api/create-patient-account/` (with `VITE_API_BASE_URL`) to create the Patient record.
+Start the Django API in one terminal:
 
-If you see **"Failed to fetch"** when signing up, the request to Supabase is being blocked. Fix it in Supabase:
+```sh
+cd backend
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py seed_local_demo
+python manage.py runserver 127.0.0.1:8001
+```
 
-1. Open [Supabase Dashboard](https://supabase.com/dashboard) → your project.
-2. Go to **Authentication** → **URL Configuration**.
-3. Set **Site URL** to your app origin (e.g. `http://localhost:8080` when running on port 8080).
-4. Under **Redirect URLs**, add:
-   - `http://localhost:8080/dashboard`
-   - `http://localhost:8080`
-   (Add the same for any other port or domain you use, e.g. `http://localhost:5173/dashboard`.)
+Start the frontend in another terminal:
 
-Save and try sign up again.
+```sh
+npm run dev -- --host 0.0.0.0 --port 8081 --strictPort
+```
+
+Open `http://127.0.0.1:8081`. Vite proxies `/api` requests to the Django server on port 8001.
+
+The local seed command is only available when Django `DEBUG=True` and can be run again safely. It creates these demo logins and sample patient data:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Patient | `patient@healthbook.demo` | `healthbook123` |
+| Doctor | `doctor@healthbook.demo` | `healthbook123` |
+| Admin | `admin@healthbook.demo` | `healthbook123` |
 
 ## Can I connect a custom domain to my Lovable project?
 

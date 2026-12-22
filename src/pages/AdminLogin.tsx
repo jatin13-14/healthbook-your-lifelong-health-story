@@ -8,6 +8,7 @@ import { motion } from "framer-motion";
 import { useToast } from "@/hooks/use-toast";
 import { login, setAuthToken } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
+import { DEMO_PASSWORD } from "@/lib/demo";
 
 export default function AdminLogin() {
   const [email, setEmail] = useState("");
@@ -79,6 +80,7 @@ export default function AdminLogin() {
           </p>
 
           <form className="space-y-4" onSubmit={handleLogin}>
+            {import.meta.env.DEV && <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground"><strong className="text-foreground">Local demo:</strong> admin@healthbook.demo · {DEMO_PASSWORD}</div>}
             <div>
               <Label htmlFor="email">Email</Label>
               <div className="relative mt-1">

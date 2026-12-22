@@ -25,6 +25,7 @@ export async function login(email: string, password: string): Promise<LoginResul
   const base = getApiBase();
   const res = await fetch(`${base}/api/auth/login/`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
   });
@@ -232,6 +233,33 @@ export async function apiHealthRecordCreate(
   return dataApiRequest<HealthRecordApi>("POST", "/api/health-records/", userId, { ...payload, user_id: userId });
 }
 
+export async function apiHealthRecordUpload(userId: string, file: File): Promise<string> {
+  const form = new FormData();
+  form.append("file", file);
+  let response: Response;
+  try {
+    response = await fetch(`${getApiBase()}/api/health-records/upload/`, {
+      method: "POST",
+      headers: {
+        "X-User-Id": userId,
+        Authorization: `Token ${getAuthToken() || ""}`,
+      },
+      body: form,
+    });
+  } catch {
+    throw new Error(API_UNREACHABLE_MSG);
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.detail || response.statusText) as Error & { status?: number; body?: ApiError };
+    error.status = response.status;
+    error.body = data as ApiError;
+    throw error;
+  }
+  if (typeof data.file_url !== "string") throw new Error("The backend did not return the uploaded document URL.");
+  return data.file_url;
+}
+
 export async function apiHealthRecordDelete(userId: string, id: string): Promise<void> {
   await dataApiRequest<void>("DELETE", `/api/health-records/${id}/`, userId);
 }
@@ -312,38 +340,109 @@ export async function apiEmergencyProfileUpdate(
 }
 
 /** POST /api/create-patient-account/ — create User + Patient in DB */
-export async function createPatientAccount(payload: CreatePatientAccountPayload): Promise<{ ok: boolean; user_id?: string }> {
-  const url = `${getApiBase()}/api/create-patient-account/`;
+
+export async function createPatientAccount(
+  payload: CreatePatientAccountPayload
+): Promise<{
+  success: boolean;
+  user_id?: string;
+  patient_id?: string;
+  role?: string;
+  message?: string;
+}> {
+
+  const url =
+    `${getApiBase()}/api/create-patient-account/`;
+
   const body: Record<string, string> = {
-    first_name: (payload.first_name || "").trim(),
-    last_name: (payload.last_name || "").trim(),
-    contact: (payload.contact || "").trim(),
-    email: (payload.email || "").trim().toLowerCase(),
+    first_name: (
+      payload.first_name || ""
+    ).trim(),
+
+    last_name: (
+      payload.last_name || ""
+    ).trim(),
+
+    contact: (
+      payload.contact || ""
+    ).trim(),
+
+    email: (
+      payload.email || ""
+    )
+      .trim()
+      .toLowerCase(),
   };
-  if (payload.user_id) body.user_id = payload.user_id;
-  // Always send password when present (required for API-first signup when no user_id)
-  if (payload.password != null && payload.password !== "") body.password = payload.password;
+
+  // OPTIONAL
+  if (payload.user_id) {
+    body.user_id = payload.user_id;
+  }
+
+  // PASSWORD
+  if (
+    payload.password &&
+    payload.password.trim() !== ""
+  ) {
+    body.password = payload.password;
+  }
+
   let res: Response;
+
   try {
+
     res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+      },
+
       body: JSON.stringify(body),
     });
+
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to fetch";
-    if (message === "Failed to fetch" || message.toLowerCase().includes("network"))
-      throw new Error(API_UNREACHABLE_MSG);
+
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Failed to fetch";
+
+    if (
+      message === "Failed to fetch" ||
+      message.toLowerCase().includes("network")
+    ) {
+
+      throw new Error(
+        API_UNREACHABLE_MSG
+      );
+    }
+
     throw err;
   }
-  const data = await res.json().catch(() => ({}));
+
+  const data = await res
+    .json()
+    .catch(() => ({}));
+
   if (!res.ok) {
-    const e = new Error((data.detail as string) || res.statusText) as Error & { status?: number; body?: ApiError };
+
+    const e = new Error(
+      data?.message ||
+      data?.detail ||
+      res.statusText
+    ) as Error & {
+      status?: number;
+      body?: ApiError;
+    };
+
     e.status = res.status;
+
     e.body = data as ApiError;
+
     throw e;
   }
-  return data as { ok: boolean; user_id?: string };
+
+  return data;
 }
 
 // --- Patients list (for doctor / admin; includes assigned_doctor when set) ---
