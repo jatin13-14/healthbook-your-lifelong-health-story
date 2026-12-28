@@ -1,15 +1,16 @@
 import { Button } from "@/components/ui/button";
 
 export type Source = { id: string; page: number; text: string; bbox: [number, number, number, number] | null; confidence: number | null; origin: "ocr" | "vision_candidate"; review_required: boolean };
-export type Explanation = { status: string; language: string; message: string; sections: { kind: string; text: string; source_ids: string[]; uncertain: boolean }[]; evidence: Source[]; included_pages: number[]; pages_scanned: number[]; total_pages: number; model: string };
-export type PageExplanation = Explanation & { page: number; kind: string; elements: string[]; visual_status: string; visual_candidates: Source[]; text_regions: number; source_method: string };
+export type Explanation = { status: string; language: string; message: string; error_code?: string | null; sections: { kind: string; text: string; source_ids: string[]; uncertain: boolean }[]; evidence: Source[]; included_pages: number[]; pages_scanned: number[]; total_pages: number; model: string };
+export type PageExplanation = Explanation & { page: number; kind: string; elements: string[]; visual_hypotheses?: string[]; visual_status: string; visual_candidates: Source[]; text_regions: number; source_method: string };
 const en = {
   summary: "Detailed report summary", page: "Current page", all: "All scanned pages", retry: "Refresh summary",
   processing: "Understanding report…", scanFirst: "Scan a page to understand its contents.",
   ask: "Ask about this report", selected: "Ask about selected region", askButton: "Ask question",
   asking: "Preparing answer…", placeholder: "What does this report mean? Explain this section…",
-  noModel: "Local AI is unavailable. Start Ollama, pull qwen3-vl:2b, then refresh. Raw source text is not a translated summary.",
+  noModel: "Local AI is unavailable. Start Ollama and install the configured local report model, then refresh. Raw source text is not a translated summary.",
   visual: "Possible visual transcription — verify on original", textRegions: "OCR text regions",
+  visualHypotheses: "Unverified visual model guesses — check the original",
   type: "Likely document type", elements: "Detected page elements", visionUnavailable: "Visual model not available; only text evidence was processed.",
   review: "Unverified AI explanation. It describes report content, not a diagnosis or treatment recommendation.",
   raw: "Original source excerpts (not translated answers)", coverage: "Scanned pages", considered: "Pages represented in model input",
@@ -29,8 +30,9 @@ const hi: Labels = {
   processing: "रिपोर्ट समझी जा रही है…", scanFirst: "रिपोर्ट समझने के लिए एक पृष्ठ स्कैन करें।",
   ask: "इस रिपोर्ट के बारे में पूछें", selected: "चुने गए हिस्से के बारे में पूछें", askButton: "सवाल पूछें",
   asking: "जवाब तैयार हो रहा है…", placeholder: "यह रिपोर्ट क्या कहना चाहती है? इस हिस्से का मतलब क्या है?",
-  noModel: "स्थानीय AI उपलब्ध नहीं है। Ollama चालू करें, qwen3-vl:2b डाउनलोड करें, फिर सारांश दोबारा बनाएँ। मूल OCR पाठ अनुवादित सारांश नहीं है।",
+  noModel: "स्थानीय AI उपलब्ध नहीं है। Ollama चालू करें और कॉन्फ़िगर किया गया स्थानीय रिपोर्ट मॉडल स्थापित करें। मूल OCR पाठ अनुवादित सारांश नहीं है।",
   visual: "चित्र से संभावित लिखावट — मूल रिपोर्ट से पुष्टि करें", textRegions: "OCR पाठ क्षेत्र",
+  visualHypotheses: "चित्र मॉडल के अपुष्ट अनुमान — मूल रिपोर्ट से जाँचें",
   type: "संभावित रिपोर्ट का प्रकार", elements: "पृष्ठ पर पहचाने गए हिस्से", visionUnavailable: "चित्र-पहचान मॉडल उपलब्ध नहीं है; केवल पाठ के स्रोत इस्तेमाल हुए हैं।",
   review: "AI का अपुष्ट स्पष्टीकरण। यह रिपोर्ट में लिखी बातों का वर्णन है, निदान या इलाज की सलाह नहीं।",
   raw: "मूल स्रोत पाठ (अनुवादित जवाब नहीं)", coverage: "स्कैन किए गए पृष्ठ", considered: "AI को दिए गए स्रोतों के पृष्ठ",
@@ -49,8 +51,9 @@ const bho: Labels = {
   processing: "रिपोर्ट समझल जा रहल बा…", scanFirst: "रिपोर्ट समझे खातिर पन्ना स्कैन करीं।",
   ask: "ई रिपोर्ट के बारे में पूछीं", selected: "चुनल हिस्सा के बारे में पूछीं", askButton: "सवाल पूछीं",
   asking: "जवाब बन रहल बा…", placeholder: "ई रिपोर्ट का कहत बा? ई हिस्सा के मतलब का बा?",
-  noModel: "लोकल AI उपलब्ध नइखे। Ollama चालू करीं, qwen3-vl:2b डाउनलोड करीं आ फेर सारांश बनाईं। मूल OCR अनुवादित सारांश नइखे।",
+  noModel: "लोकल AI उपलब्ध नइखे। Ollama चालू करीं आ कॉन्फ़िगर कइल लोकल रिपोर्ट मॉडल लगाईं। मूल OCR अनुवादित सारांश नइखे।",
   visual: "चित्र से संभावित लिखावट — मूल रिपोर्ट से मिलाईं", textRegions: "OCR लिखावट वाला हिस्सा",
+  visualHypotheses: "चित्र मॉडल के अपुष्ट अनुमान — मूल रिपोर्ट से मिलाईं",
   type: "रिपोर्ट के संभावित किसिम", elements: "पन्ना पर मिलल हिस्सा", visionUnavailable: "चित्र पढ़े वाला मॉडल उपलब्ध नइखे; खाली लिखावट के इस्तेमाल भइल बा।",
   review: "AI के अपुष्ट समझावन बा। ई रिपोर्ट में लिखल बात बतावत बा, निदान भा इलाज के सलाह नइखे।",
   raw: "मूल स्रोत के लिखावट (अनुवादित जवाब ना)", coverage: "स्कैन भइल पन्ना", considered: "AI के दिहल स्रोत वाला पन्ना",
@@ -72,6 +75,7 @@ export function ExplanationContent({ result, language, onSource }: { result: Exp
   const get = (id: string) => result.evidence.find(b => b.id === id);
   return <div className="space-y-3 text-sm" aria-live="polite">
     <p className={result.status === "review_required" ? "rounded-md border bg-muted/30 p-2 text-xs" : "rounded-md border border-amber-500/50 bg-amber-50 p-2 text-amber-900"}>{result.message}</p>
+    {result.error_code && <p className="text-xs text-muted-foreground">Status: {result.error_code}</p>}
     {result.sections.map((section, i) => <article key={i} className="space-y-2 rounded-lg border p-3">
       <h4 className="font-semibold text-foreground">{label(t, section.kind)}</h4>
       <p className="whitespace-pre-wrap break-words leading-relaxed">{section.text}</p>
@@ -99,6 +103,10 @@ export function PageSummary({ result, language, onSource }: { result: PageExplan
     <p className="text-xs text-muted-foreground">{t.type}: {label(t, result.kind)} · {result.text_regions} {t.textRegions}</p>
     {result.elements.length > 0 && <div><p className="text-xs font-medium">{t.elements}</p><div className="mt-1 flex flex-wrap gap-1">{result.elements.map(e => <span key={e} className="rounded bg-muted px-2 py-1 text-xs">{label(t, e)}</span>)}</div></div>}
     {result.visual_status !== "review_required" && <p className="text-xs text-muted-foreground">{t.visionUnavailable}</p>}
+    {!!result.visual_hypotheses?.length && <details className="rounded border border-amber-500/50 p-2">
+      <summary className="cursor-pointer text-xs font-medium">{t.visualHypotheses}</summary>
+      <div className="mt-2 flex flex-wrap gap-1">{result.visual_hypotheses.map((e, i) => <span key={`${e}-${i}`} className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">{label(t, e)}</span>)}</div>
+    </details>}
     <ExplanationContent result={result} language={language} onSource={onSource} />
     {result.visual_candidates.length > 0 && <details className="rounded border border-amber-500/50 p-2">
       <summary className="cursor-pointer text-sm font-medium">{t.visual}</summary>

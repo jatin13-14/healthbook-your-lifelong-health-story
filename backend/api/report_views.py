@@ -240,7 +240,7 @@ def get_visual(scan, path, status, *, create=False):
     """Cache page-level visual candidates independently of the selected output language."""
     if not status["vision_ready"]:
         return None, "unavailable"
-    key = "v1:" + status["vision_model"]
+    key = "v2:" + status["vision_model"]
     cached = ReportVisualPage.objects.filter(scan=scan, model_key=key).first()
     if cached:
         return cached.payload, "review_required"
@@ -270,10 +270,14 @@ def understanding(request, pk):
     blocks = attach_visual(scan.payload["blocks"], visual, page)
     result = explain(blocks, target_language, ready=status["ready"])
     kind = document_kind(scan.payload["blocks"])
-    if visual and visual["kind"] != "unknown":
-        kind = visual["kind"]
+    elements = []
+    if scan.payload.get("method") == "embedded" and scan.payload.get("blocks"):
+        elements.append("printed_text")
+    if any(b.get("confidence") is not None and b.get("confidence", 1) < .5 for b in scan.payload.get("blocks", [])):
+        elements.append("unreadable")
     return no_store(Response({**result, "language": target_language, "page": page, "kind": kind,
-                              "elements": visual["elements"] if visual else [],
+                              "elements": elements,
+                              "visual_hypotheses": visual["elements"] if visual else [],
                               "visual_status": visual_status, "visual_candidates": [b for b in blocks if b["origin"] == "vision_candidate"],
                               "text_regions": len(scan.payload["blocks"]), "source_method": scan.payload["method"],
                               "model": status["model"], "total_pages": page_count(path),
