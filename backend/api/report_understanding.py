@@ -51,23 +51,33 @@ FACT_ANCHORS = {
     "positive finding": (r"\bpositive\b", (r"\bpositive\b",)),
     "negative finding": (r"\bnegative\b", (r"\bnegative\b",)),
 }
+UNSUPPORTED_INFERENCE_RE = re.compile(
+    r"\b(?:sufficient|enough|establish|rule out|rules out|proves?|suggests?|consistent with)\b", re.I)
+QUERY_CONCEPTS = {
+    "निदान": "diagnosis", "हीमोग्लोबिन": "hemoglobin", "खून": "blood", "दवा": "medication",
+    "दवाई": "medication", "खुराक": "dose", "पर्ची": "prescription", "तारीख": "date",
+    "फॉलोअप": "follow-up", "फॉलो-अप": "follow-up", "लिखल": "recorded", "दिहल": "given",
+}
 # Local hard-coded text only for availability/status, NOT purported translations of source.
 MESSAGES = {
     "en": {"unavailable": "Local report AI is not running or installed. The original OCR is shown below; it is not a translated explanation.",
            "insufficient": "The readable evidence is insufficient for a reliable explanation. Check the page or select a clearer region.",
            "review": "AI-generated explanation of recorded content, not a diagnosis. Verify every detail against the original.",
            "partial": "Only retrieved evidence was reviewed. This is not a complete report interpretation.",
-           "translation_failed": "A verified translation was not available. The original source evidence is shown below."},
+           "translation_failed": "A verified translation was not available. The original source evidence is shown below.",
+           "english_fallback": "The requested language translation failed validation. The verified English explanation is shown as an explicitly labelled fallback."},
     "hi": {"unavailable": "स्थानीय रिपोर्ट AI उपलब्ध नहीं है। नीचे मूल OCR पाठ है, अनूदित सारांश नहीं।",
            "insufficient": "भरोसेमंद उत्तर के लिए पर्याप्त स्पष्ट जानकारी नहीं मिली। मूल पृष्ठ देखें या साफ़ हिस्सा चुनें।",
            "review": "यह रिपोर्ट में लिखी बातों का AI द्वारा तैयार स्पष्टीकरण है, निदान नहीं। मूल रिपोर्ट से हर जानकारी मिलाएँ।",
            "partial": "केवल प्राप्त स्रोत का उपयोग किया गया है। यह पूरी रिपोर्ट का चिकित्सकीय निष्कर्ष नहीं है।",
-           "translation_failed": "सत्यापित अनुवाद उपलब्ध नहीं है। नीचे मूल स्रोत प्रमाण दिखाया गया है।"},
+           "translation_failed": "सत्यापित अनुवाद उपलब्ध नहीं है। नीचे मूल स्रोत प्रमाण दिखाया गया है।",
+           "english_fallback": "अनुवाद जाँच में सफल नहीं हुआ। नीचे सत्यापित अंग्रेज़ी स्पष्टीकरण को स्पष्ट रूप से अंग्रेज़ी विकल्प के रूप में दिखाया गया है।"},
     "bho": {"unavailable": "लोकल रिपोर्ट AI उपलब्ध नइखे। नीचे मूल OCR लिखावट बा, अनुवादित सारांश नइखे।",
             "insufficient": "भरोसेमंद जवाब खातिर साफ जानकारी कम बा। मूल पन्ना देखीं या साफ हिस्सा चुनीं।",
             "review": "ई रिपोर्ट में लिखल बात के AI से बनल समझावन बा, निदान नइखे। मूल रिपोर्ट से मिलान करीं।",
             "partial": "खाली मिलल स्रोत के इस्तेमाल भइल बा। ई पूरा रिपोर्ट के चिकित्सकीय निष्कर्ष नइखे।",
-            "translation_failed": "जाँचल अनुवाद उपलब्ध नइखे। नीचे मूल स्रोत के प्रमाण देखावल गइल बा।"},
+            "translation_failed": "जाँचल अनुवाद उपलब्ध नइखे। नीचे मूल स्रोत के प्रमाण देखावल गइल बा।",
+            "english_fallback": "अनुवाद जाँच में सफल नइखे भइल। नीचे सत्यापित अंग्रेज़ी समझावन के साफ तौर पर अंग्रेज़ी विकल्प कह के देखावल गइल बा।"},
 }
 
 
@@ -208,6 +218,8 @@ def valid_sections(result, sources, language="en"):
                 break
         if anchor_error:
             continue
+        if UNSUPPORTED_INFERENCE_RE.search(normalized_claim) and not UNSUPPORTED_INFERENCE_RE.search(normalized_source):
+            logger.warning("Discarded local report section: unsupported inference"); continue
         # Never add a numeric value or measurement not present in this claim's cited source.
         if (Counter(NUMBERS.findall(text)) - Counter(NUMBERS.findall(source_text))
             or Counter(x.casefold() for x in UNITS.findall(text)) - Counter(x.casefold() for x in UNITS.findall(source_text))
@@ -264,17 +276,42 @@ def explain(blocks, language, *, query="", selected=(), ready=False):
         output = model_json(prompt, {"question": fact_question or "Briefly summarize the recorded report findings.",
                                     "scope": "selected source region with adjacent context" if selected else "provided report excerpts",
                                     "sources": compact}, schema=ANSWER_SCHEMA, max_tokens=600)
-        facts = valid_sections(output, candidates, "en")
+        # Separate model-combined claims so one unsupported sentence does not lend
+        # credibility to nearby facts or block a valid, independently cited answer.
+        expanded = {"sections": []}
+        for section in output.get("sections", []) if isinstance(output, dict) else []:
+            if not isinstance(section, dict) or not isinstance(section.get("text"), str):
+                expanded["sections"].append(section)
+                continue
+            sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", section["text"].strip())
+            expanded["sections"].extend({**section, "text": sentence} for sentence in sentences if sentence.strip())
+        facts = valid_sections(expanded, candidates, "en")
     except LanguageUnavailable as exc:
         result.update(status="unavailable", message=message(language, "unavailable"), error_code=exc.code)
         return result
     if not facts:
         result.update(error_code="no_valid_grounded_facts")
         return result
+    if query and not GENERAL.search(retrieval_query):
+        query_text = normal_text(retrieval_query)
+        focus = {normal_text(term) for term in re.findall(r"[^\W_]+", query_text) if len(term) > 2}
+        focus -= {"what", "does", "the", "report", "say", "about", "this", "mean", "explain", "please", "tell", "show", "given", "is", "are", "has", "have"}
+        for native, english in QUERY_CONCEPTS.items():
+            if native in query:
+                focus.add(english)
+        focused = [fact for fact in facts if any(term in normal_text(fact["text"]) for term in focus)]
+        if focused:
+            facts = focused
     sections, translation_errors = translate_facts(facts, candidates, language)
+    if translation_errors:
+        cited = {i for sec in facts for i in sec["source_ids"]}
+        result.update(status="english_fallback", message=message(language, "english_fallback"),
+                      error_code=translation_errors[0], fallback_language="en", sections=facts,
+                      evidence=[b for b in candidates if b["id"] in cited])
+        return result
     if not sections:
         result.update(status="translation_unavailable", message=message(language, "translation_failed"),
-                      error_code=translation_errors[0] if translation_errors else "translation_rejected")
+                      error_code="translation_rejected")
         return result
     cited = {i for sec in sections for i in sec["source_ids"]}
     partial = len(sections) != len(facts)

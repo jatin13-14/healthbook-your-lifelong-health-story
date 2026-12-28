@@ -40,7 +40,7 @@ LOCAL_NEGATIONS = {
     "hi": re.compile(r"नहीं|नही|नकारात्मक|अनुपस्थित|बिना|अभाव"),
     "bho": re.compile(r"नइखे|नाहीं|नाही|ना|नकारात्मक|अनुपस्थित|बिना"),
 }
-BHO_MARKER_RE = re.compile(r"\b(?:बा|बाड़े|रहल|नइखे|कइले|कइल|लिखल|भइल|होखे|होखेला|हवे|हई)\b")
+BHO_MARKER_RE = re.compile(r"(?:बा|बाड़े|रहल|नइखे|कइले|कइल|लिखल|भइल|होखे|होखेला|हवे|हई)")
 BHO_QUERY_RE = re.compile(r"\b(?:बाड़े|बा|नइखे|दिहल|लिखल|कइले|भइल|होखे|हवे|हई)\b|का\s+.{1,80}\s+बा\b")
 
 
@@ -149,6 +149,10 @@ def translate_text(text, sources, language):
     """Translate an explanation while restoring numbers, units and abbreviations from its cited OCR text."""
     if language == "en":
         return text, None
+    if language in {"hi", "bho"}:
+        # Regional translation is deliberately downstream of verified English facts.
+        from .regional_translation import translate_regional
+        return translate_regional(text, sources, language)
     allowed = {}
     for source in sources:
         for match in PROTECTED_RE.finditer(source):

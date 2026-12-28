@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 
 export type Source = { id: string; page: number; text: string; bbox: [number, number, number, number] | null; confidence: number | null; origin: "ocr" | "vision_candidate"; review_required: boolean };
-export type Explanation = { status: string; language: string; message: string; error_code?: string | null; sections: { kind: string; text: string; source_ids: string[]; uncertain: boolean }[]; evidence: Source[]; included_pages: number[]; pages_scanned: number[]; total_pages: number; model: string };
+export type Explanation = { status: string; language: string; message: string; error_code?: string | null; fallback_language?: string | null; sections: { kind: string; text: string; source_ids: string[]; uncertain: boolean }[]; evidence: Source[]; included_pages: number[]; pages_scanned: number[]; total_pages: number; model: string };
 export type PageExplanation = Explanation & { page: number; kind: string; elements: string[]; visual_hypotheses?: string[]; visual_status: string; visual_candidates: Source[]; text_regions: number; source_method: string };
 const en = {
   summary: "Detailed report summary", page: "Current page", all: "All scanned pages", retry: "Refresh summary",

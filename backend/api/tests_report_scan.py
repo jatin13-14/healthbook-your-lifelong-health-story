@@ -158,24 +158,24 @@ class ReportAPITests(TestCase):
         visual = {"kind": "medical_document", "elements": ["table", "handwriting"], "text": ["Handwritten label"]}
         with patch("api.report_views.extract_page", return_value=payload):
             self.assertEqual(self.client.post(self.base + "scan/pages/1/", {}, format="json").status_code, 200)
-        with patch("api.report_views.model_status", return_value=status), patch("api.report_views.visual_page", return_value=visual) as read, patch("api.report_understanding.model_json") as model, patch("api.report_language.model_json") as translation_model, patch("api.report_understanding.normalize_question", return_value="What does the report say?"):
-            model.return_value = {"sections": [{"kind": "recorded_finding", "text": "The recorded result is 123.4 mg/dL.", "source_ids": ["p1-b1"]}]}
-            translation_model.return_value = {"text": "रिपोर्ट में ZXQ000QXZ ZXQ001QXZ लिखा है।"}
+        with patch("api.report_views.model_status", return_value=status), patch("api.report_views.visual_page", return_value=visual) as read, patch("api.report_understanding.model_json") as model, patch("api.regional_translation.model_json") as translation_model, patch("api.report_understanding.normalize_question", return_value="What does the report say?"):
+            model.return_value = {"sections": [{"kind": "recorded_finding", "text": "Result 123.4 mg/dL.", "source_ids": ["p1-b1"]}]}
+            translation_model.return_value = {"text": "ZXQ000QXZ ZXQ001QXZ लिखा है।"}
             r = self.client.post(self.base + "scan/understanding/", {"page": 1, "language": "hi"}, format="json")
             self.assertEqual(r.status_code, 200, r.data)
-            self.assertEqual(r.data["status"], "review_required")
+            self.assertEqual(r.data["status"], "review_required", r.data)
             self.assertEqual(r.data["kind"], "laboratory")
-            self.assertEqual(r.data["sections"][0]["text"], "रिपोर्ट में 123.4 mg/dL लिखा है।")
+            self.assertEqual(r.data["sections"][0]["text"], "Result 123.4 mg/dL लिखा है।")
             self.assertEqual(r.data["evidence"][0]["id"], "p1-b1")
             self.assertEqual(r.data["visual_candidates"], [])
             self.assertEqual(r.data["elements"], [])
             self.assertEqual(r.data["visual_hypotheses"], ["table", "handwriting"])
-            translation_model.return_value = {"text": "रिपोर्ट में ZXQ000QXZ ZXQ001QXZ लिखल बा।"}
             r = self.client.post(self.base + "scan/understanding/", {"page": 1, "language": "bho"}, format="json")
             self.assertEqual(r.data["status"], "review_required")
+            self.assertEqual(r.data["sections"][0]["text"], "Result के मान 123.4 mg/dL रिपोर्ट में लिखल बा।")
             self.assertEqual(read.call_count, 1)
             self.assertEqual(ReportVisualPage.objects.count(), 1)
-            translation_model.return_value = {"text": "रिपोर्ट में ZXQ000QXZ ZXQ001QXZ लिखा है।"}
+            translation_model.return_value = {"text": "ZXQ000QXZ ZXQ001QXZ लिखा है।"}
             r = self.client.post(self.base + "scan/answer/", {"question": "रिपोर्ट क्या कहना चाहती है?", "language": "hi"}, format="json")
             self.assertEqual(r.data["status"], "review_required")
             self.assertEqual(r.data["sections"][0]["source_ids"], ["p1-b1"])
@@ -227,12 +227,12 @@ class UnderstandingValidationTests(TestCase):
     def test_two_stage_translation_restores_original_values_units_and_abbreviations(self):
         from api.report_language import translate_text
         fact = "Hemoglobin (Hb) is 11.2 g/dL, not 12.0 g/dL."
-        translated_marked = "हेमोग्लोबिन (ZXQ000QXZ) ZXQ001QXZ ZXQ002QXZ नहीं ZXQ003QXZ ZXQ004QXZ।"
-        with patch("api.report_language.model_json", return_value={"text": translated_marked}):
+        translated_marked = "ZXQ000QXZ ZXQ001QXZ नहीं ZXQ002QXZ।"
+        with patch("api.regional_translation.model_json", return_value={"text": translated_marked}):
             translated, error = translate_text(fact, ["Hemoglobin (Hb): 11.2 g/dL. No diagnosis; range 12.0 g/dL."], "hi")
         self.assertIsNone(error)
-        self.assertEqual(translated, "हेमोग्लोबिन (Hb) 11.2 g/dL नहीं 12.0 g/dL।")
-        with patch("api.report_language.model_json", return_value={"text": "हेमोग्लोबिन ZXQ000QXZ नहीं।"}):
+        self.assertEqual(translated, "Hemoglobin (Hb) 11.2 g/dL नहीं 12.0 g/dL।")
+        with patch("api.regional_translation.model_json", return_value={"text": "हेमोग्लोबिन ZXQ000QXZ नहीं।"}):
             translated, error = translate_text(fact, ["Hemoglobin (Hb): 11.2 g/dL. No diagnosis; range 12.0 g/dL."], "hi")
         self.assertIsNone(translated)
         self.assertEqual(error, "protected_token_changed")
@@ -271,3 +271,97 @@ class UnderstandingValidationTests(TestCase):
             model.assert_not_called()
             model.return_value = {"question": 'Is the diagnosis given?", "source_language": "Hindi" # comment'}
             self.assertEqual(normalize_question("क्या निदान दिया गया है?"), "Is the diagnosis given?")
+
+    def test_reviewed_bhojpuri_templates_for_lab_prescription_discharge_and_negative_answer(self):
+        from api.regional_translation import translate_bhojpuri
+        cases = [
+            ("Hemoglobin (Hb) 11.2 g/dL low.", ["Hemoglobin (Hb): 11.2 g/dL Low 13.0 - 17.0"],
+             "Hemoglobin (Hb) के मान 11.2 g/dL दिहल सीमा से कम बा।"),
+            ("The report lists Amoxicillin 500 mg.", ["Prescription: Amoxicillin 500 mg"],
+             "रिपोर्ट में Amoxicillin 500 mg लिखल बा।"),
+            ("Discharge date: 2026-12-28.", ["Date of discharge: 2026-12-28"],
+             "छुट्टी के तारीख 2026-12-28 रिपोर्ट में लिखल बा।"),
+            ("The report states that no diagnosis is provided.", ["No diagnosis provided"],
+             "रिपोर्ट में कवनो निदान दर्ज नइखे।"),
+        ]
+        for fact, sources, expected in cases:
+            with self.subTest(fact=fact):
+                translated, error = translate_bhojpuri(fact, sources)
+                self.assertIsNone(error)
+                self.assertEqual(translated, expected)
+
+    def test_bhojpuri_unknown_handwriting_and_unreviewed_finding_fail_closed(self):
+        from api.regional_translation import translate_bhojpuri
+        self.assertEqual(translate_bhojpuri("Handwritten label reads Positive.", ["Positive"]),
+                         (None, "bhojpuri_template_unavailable"))
+        self.assertEqual(translate_bhojpuri("The report shows pneumonia.", ["No pneumonia reported"]),
+                         (None, "bhojpuri_template_unavailable"))
+
+    def test_hindi_translation_rejects_number_unit_negation_repetition_and_new_finding(self):
+        from api.regional_translation import translate_hindi
+        fact = "No diagnosis is recorded; Hemoglobin (Hb) is 11.2 g/dL."
+        evidence = ["No diagnosis recorded. Hemoglobin (Hb): 11.2 g/dL."]
+        good = "निदान दर्ज नहीं है; ZXQ000QXZ ZXQ001QXZ।"
+        variants = [
+            ("निदान दर्ज नहीं है; ZXQ000QXZ 999।", "protected_token_changed"),
+            ("निदान दर्ज नहीं है; ZXQ000QXZ mmol/L।", "protected_token_changed"),
+            ("निदान दर्ज है; ZXQ000QXZ ZXQ001QXZ।", "negation_not_preserved"),
+            ("निदान दर्ज नहीं है; ZXQ000QXZ ZXQ000QXZ।", "protected_token_changed"),
+        ]
+        with patch("api.regional_translation.model_json", return_value={"text": good}):
+            translated, error = translate_hindi(fact, evidence)
+        self.assertIsNone(error)
+        self.assertIn("11.2 g/dL", translated)
+        for output, expected in variants:
+            with self.subTest(expected=expected), patch("api.regional_translation.model_json", return_value={"text": output}):
+                _, error = translate_hindi(fact, evidence)
+                self.assertEqual(error, expected)
+        unsupported = "कैंसर का निदान दर्ज नहीं है; ZXQ000QXZ ZXQ001QXZ।"
+        with patch("api.regional_translation.model_json", return_value={"text": unsupported}):
+            _, error = translate_hindi("No diagnosis is recorded; Hemoglobin (Hb) is 11.2 g/dL.",
+                                       ["No diagnosis recorded. Hemoglobin (Hb): 11.2 g/dL."])
+        self.assertEqual(error, "unsupported_medical_finding")
+
+    def test_hindi_preserves_drug_names_but_translates_ordinary_uncertainty_words(self):
+        from api.regional_translation import translate_hindi
+        fact = "Possible? Amoxicillin 500 mg."
+        seen = {}
+        def translate(prompt, data, **kwargs):
+            seen["prepared"] = data["text"]
+            return {"text": "संभवतः Amoxicillin ZXQ000QXZ ZXQ001QXZ।"}
+        with patch("api.regional_translation.model_json", side_effect=translate):
+            output, error = translate_hindi(fact, ["Prescription: Possible? Amoxicillin 500 mg."])
+        self.assertIsNone(error)
+        self.assertIn("Possible?", seen["prepared"])
+        self.assertIn("संभवतः", output)
+        self.assertIn("Amoxicillin 500 mg", output)
+
+    def test_bhojpuri_translation_failure_returns_explicit_english_fallback(self):
+        from api.report_understanding import explain
+        blocks = [{"id": "p1-b1", "page": 1, "text": "The discharge summary records a follow-up plan.",
+                   "bbox": [.1, .1, .5, .1], "review_required": True, "confidence": .9}]
+        generated = {"sections": [{"kind": "reported_plan", "text": "The report records a follow-up plan.",
+                                    "source_ids": ["p1-b1"]}]}
+        with patch("api.report_understanding.model_json", return_value=generated):
+            result = explain(blocks, "bho", ready=True)
+        self.assertEqual(result["status"], "english_fallback")
+        self.assertEqual(result["fallback_language"], "en")
+        self.assertEqual(result["error_code"], "bhojpuri_template_unavailable")
+        self.assertIn("अंग्रेज़ी", result["message"])
+        self.assertEqual(result["sections"][0]["text"], "The report records a follow-up plan.")
+
+    def test_question_focus_drops_unasked_facts_and_unsupported_inference(self):
+        from api.report_understanding import explain
+        blocks = [
+            {"id": "p1-b1", "page": 1, "text": "Synthetic pathology report.", "bbox": [.1, .1, .5, .1], "confidence": .9},
+            {"id": "p1-b2", "page": 1, "text": "No diagnosis is recorded.", "bbox": [.1, .2, .5, .1], "confidence": .9},
+            {"id": "p1-b3", "page": 1, "text": "Hemoglobin (Hb): 11.2 g/dL.", "bbox": [.1, .3, .5, .1], "confidence": .9},
+        ]
+        generated = {"sections": [{"kind": "recorded_finding", "text":
+            "The report explicitly states that no diagnosis is recorded. Synthetic findings are not sufficient to establish a diagnosis. Hemoglobin levels were measured at 11.2 g/dL.",
+            "source_ids": ["p1-b1", "p1-b2", "p1-b3"]}]}
+        with patch("api.report_understanding.model_json", return_value=generated), \
+             patch("api.report_understanding.normalize_question", return_value="Is a diagnosis given?"):
+            result = explain(blocks, "bho", query="का निदान दिहल गइल बा?", ready=True)
+        self.assertEqual(result["status"], "review_required")
+        self.assertEqual([section["text"] for section in result["sections"]], ["रिपोर्ट में कवनो निदान दर्ज नइखे।"])
