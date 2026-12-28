@@ -3,12 +3,13 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Download, Loader2, ScanLine } fro
 import { Button } from "@/components/ui/button";
 import { reportBlob, reportRequest } from "@/lib/api";
 import type { HealthRecord } from "@/hooks/useHealthRecords";
+import { ExplanationContent, PageSummary, reportLabels, type Explanation, type PageExplanation, type Source } from "./ReportExplanation";
 
 type Block = { id: string; page: number; text: string; bbox: [number, number, number, number]; confidence: number | null; review_required: boolean };
 type Scan = { page: number; width: number; height: number; method: string; blocks: Block[]; state: string };
-type Meta = { pages: number; source_languages: string[]; languages: Record<string, string>; translation_configured: boolean; cached: [string, number][]; extension: string };
+type Meta = { pages: number; source_languages: string[]; languages: Record<string, string>; translation_configured: boolean; ai?: { ready: boolean; vision_ready: boolean; model: string; vision_model: string; message: string }; cached: [string, number][]; extension: string };
 type Translation = { translations: Record<string, string>; status: string; message: string };
-type Answer = { evidence: Block[]; translation: Translation; pages_scanned: number[]; total_pages: number; method: string; message: string; status: string };
+type Submitted = { question: string; selected_ids: string[]; page?: number; nonce: number };
 const errorText = (e: unknown) => e instanceof Error ? e.message : "Request failed. Please retry.";
 const labels: Record<string, string> = { en: "English / source", hi: "हिन्दी", bho: "भोजपुरी", bn: "বাংলা", mr: "मराठी", ta: "தமிழ்", te: "తెలుగు", gu: "ગુજરાતી", kn: "ಕನ್ನಡ", ml: "മലയാളം", pa: "ਪੰਜਾਬੀ", or: "ଓଡ଼ିଆ", ur: "اردو", as: "অসমীয়া" };
 const sourceLabels: Record<string, string> = { eng: "English", hin: "Hindi", ben: "Bengali", mar: "Marathi", tam: "Tamil", tel: "Telugu", guj: "Gujarati", kan: "Kannada", mal: "Malayalam", pan: "Punjabi", ori: "Odia", urd: "Urdu", asm: "Assamese" };
@@ -22,9 +23,21 @@ export default function MedicalReportScanner({ record, onBack }: { record: Healt
   const [language, setLanguage] = useState("en");
   const [translated, setTranslated] = useState<Record<string, string>>({});
   const [translationStatus, setTranslationStatus] = useState("");
-  const [selected, setSelected] = useState<Block | null>(null);
+  const [selected, setSelected] = useState<Block | Source | null>(null);
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [answer, setAnswer] = useState<Explanation | null>(null);
+  const [submitted, setSubmitted] = useState<Submitted | null>(null);
+  const [summaries, setSummaries] = useState<PageExplanation[]>([]);
+  const [overall, setOverall] = useState<Explanation | null>(null);
+  const [summaryScope, setSummaryScope] = useState<"page" | "all">("page");
+  const [summaryBusy, setSummaryBusy] = useState("");
+  const [summaryError, setSummaryError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [translateLabels, setTranslateLabels] = useState(false);
+  const summaryCache = useRef(new Map<string, PageExplanation>());
+  const summaryWork = useRef<AbortController | null>(null);
+  const pendingSource = useRef<Source | null>(null);
+  const t = reportLabels(language);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState("");
   const [asking, setAsking] = useState(false);
@@ -41,7 +54,7 @@ export default function MedicalReportScanner({ record, onBack }: { record: Healt
       for (const [lang, n] of m.cached) cachedPages.current.set(lang, [...(cachedPages.current.get(lang) || []), n]);
       setScanned(cachedPages.current.get("eng") || []);
     }).catch(e => { if (!controller.signal.aborted) setError(errorText(e)); });
-    return () => { controller.abort(); work.current?.abort(); answerWork.current?.abort(); };
+    return () => { controller.abort(); work.current?.abort(); answerWork.current?.abort(); summaryWork.current?.abort(); };
   }, [record.id]);
 
   useEffect(() => {
@@ -60,22 +73,29 @@ export default function MedicalReportScanner({ record, onBack }: { record: Healt
     if (!meta || !scanned.includes(page)) return;
     const controller = new AbortController();
     reportRequest<Scan>(record.id, `scan/pages/${page}/`, { source_language: source }, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setScan(data); })
+      .then(data => { if (!controller.signal.aborted) {
+        setScan(data);
+        if (pendingSource.current) { setSelected(pendingSource.current.origin === "vision_candidate" ? pendingSource.current : data.blocks.find(b => b.id === pendingSource.current?.id) || null); pendingSource.current = null; }
+      } })
       .catch(e => { if (!controller.signal.aborted) setError(errorText(e)); });
     return () => controller.abort();
   }, [record.id, meta, page, source, scanned]);
 
   useEffect(() => {
     setTranslated({}); setTranslationStatus("");
-    if (!scan || language === "en" || !meta) return;
-    if (!meta.translation_configured) { setTranslationStatus("Local translation model is not configured. Showing source text."); return; }
+  }, [scan, language, source]);
+
+  useEffect(() => {
+    if (!scan || language === "en" || !meta || summaryBusy || (!translateLabels && !selected)) return;
     const controller = new AbortController();
     const run = async () => {
+      const blocks = translateLabels ? scan.blocks : scan.blocks.filter(b => b.id === selected?.id);
+      if (!blocks.length) return;
       let missing = false;
-      setTranslationStatus("Translating extracted text locally…");
-      for (let i = 0; i < scan.blocks.length; i += 12) {
+      setTranslationStatus("Translating selected OCR text locally…");
+      for (let i = 0; i < blocks.length; i += 12) {
         const result = await reportRequest<Translation>(record.id, "scan/translation/", {
-          source_language: source, language, page: scan.page, ids: scan.blocks.slice(i, i + 12).map(b => b.id)
+          source_language: source, language, page: scan.page, ids: blocks.slice(i, i + 12).map(b => b.id)
         }, controller.signal);
         if (controller.signal.aborted) return;
         setTranslated(prev => ({ ...prev, ...result.translations }));
@@ -86,33 +106,62 @@ export default function MedicalReportScanner({ record, onBack }: { record: Healt
     };
     run().catch(e => { if (!controller.signal.aborted) setTranslationStatus(errorText(e)); });
     return () => controller.abort();
-  }, [scan, language, record.id, source, meta]);
+  }, [scan, language, record.id, source, meta, selected?.id, translateLabels, summaryBusy]);
+
+  useEffect(() => {
+    summaryWork.current?.abort();
+    setSummaries([]); setOverall(null); setSummaryError(""); setSummaryBusy("");
+    const pages = (summaryScope === "all" ? [...scanned] : scanned.includes(page) ? [page] : []).sort((a,b) => a-b);
+    if (!pages.length || progress) return;
+    const controller = new AbortController(); summaryWork.current = controller;
+    const run = async () => {
+      for (const n of pages) {
+        if (controller.signal.aborted) break;
+        const key = [record.id, source, language, n].join(":");
+        setSummaryBusy(`${t.processing} ${t.pageLabel} ${n}`);
+        let result = summaryCache.current.get(key);
+        if (!result) {
+          result = await reportRequest<PageExplanation>(record.id, "scan/understanding/", { source_language: source, language, page: n }, controller.signal);
+          if (controller.signal.aborted) return;
+          if (result.status === "review_required") summaryCache.current.set(key, result);
+        }
+        setSummaries(prev => [...prev, result!]);
+      }
+      if (!controller.signal.aborted && summaryScope === "all" && pages.length > 1) {
+        setSummaryBusy(t.processing);
+        const result = await reportRequest<Explanation>(record.id, "scan/answer/", { source_language: source, language,
+          question: "Summarize the entire scanned report. Explain the recorded content and uncertainties.", selected_ids: [] }, controller.signal);
+        if (!controller.signal.aborted) setOverall(result);
+      }
+    };
+    run().catch(e => { if (!controller.signal.aborted) setSummaryError(errorText(e)); })
+      .finally(() => { if (!controller.signal.aborted) setSummaryBusy(""); });
+    return () => controller.abort();
+  }, [record.id, source, language, page, scanned, progress, summaryScope, refresh, t.processing, t.pageLabel]);
 
   useEffect(() => {
     answerWork.current?.abort(); setAnswer(null); setAsking(false);
-  }, [language, source, record.id]);
-
-  useEffect(() => {
-    if (!scanned.length || progress) return;
-    const controller = new AbortController();
-    answerWork.current?.abort(); answerWork.current = controller;
-    setAsking(true); setAnswer(null);
-    reportRequest<Answer>(record.id, "scan/question/", { source_language: source, language, question: "", selected_ids: [] }, controller.signal)
+    if (!submitted) return;
+    const controller = new AbortController(); answerWork.current = controller;
+    setAsking(true);
+    reportRequest<Explanation>(record.id, "scan/answer/", { source_language: source, language,
+      question: submitted.question, selected_ids: submitted.selected_ids, page: submitted.page }, controller.signal)
       .then(result => { if (!controller.signal.aborted) setAnswer(result); })
       .catch(e => { if (!controller.signal.aborted) setError(errorText(e)); })
       .finally(() => { if (!controller.signal.aborted) setAsking(false); });
     return () => controller.abort();
-  }, [record.id, source, language, scanned.length, progress]);
+  }, [submitted, record.id, source, language]);
 
   const changeSource = (value: string) => {
-    setSource(value); setScan(null); setSelected(null); setTranslated({});
+    setSource(value); setScan(null); setSelected(null); setTranslated({}); setSubmitted(null);
     setScanned(cachedPages.current.get(value) || []);
   };
 
   const scanPages = async (all: boolean) => {
     if (!meta || work.current) return;
     const controller = new AbortController(); work.current = controller;
-    setError(""); setAnswer(null);
+    setError(""); setAnswer(null); setSubmitted(null);
+    if (all) setSummaryScope("all");
     try {
       const pages = all ? Array.from({ length: meta.pages }, (_, i) => i + 1) : [page];
       for (const n of pages) {
@@ -127,19 +176,24 @@ export default function MedicalReportScanner({ record, onBack }: { record: Healt
     finally { if (work.current === controller) { work.current = null; setProgress(""); } }
   };
 
-  const ask = async (summary = false) => {
-    if (!summary && !question.trim() && !selected) return;
-    answerWork.current?.abort();
-    const controller = new AbortController(); answerWork.current = controller;
-    setAsking(true); setError(""); setAnswer(null);
-    try {
-      const result = await reportRequest<Answer>(record.id, "scan/question/", {
-        source_language: source, language, question: summary ? "" : question,
-        selected_ids: !summary && selected ? [selected.id] : [],
-      }, controller.signal);
-      if (!controller.signal.aborted) setAnswer(result);
-    } catch (e) { if (!controller.signal.aborted) setError(errorText(e)); }
-    finally { if (!controller.signal.aborted) setAsking(false); }
+  const ask = () => {
+    if (!question.trim() && !selected) return;
+    // A clicked region is anchored to its exact page and nearby OCR context.
+    setError("");
+    setSubmitted({ question, selected_ids: selected ? [selected.id] : [], page: selected?.page, nonce: Date.now() });
+  };
+
+  const refreshSummary = () => {
+    summaryCache.current.clear(); setRefresh(n => n + 1);
+  };
+
+  const jumpToSource = (b: Source) => {
+    if (b.page === page) {
+      setSelected(b.origin === "vision_candidate" ? b : scan?.blocks.find(x => x.id === b.id) || null);
+    } else {
+      pendingSource.current = b;
+      setPage(b.page);
+    }
   };
 
   const download = async () => {
@@ -151,7 +205,7 @@ export default function MedicalReportScanner({ record, onBack }: { record: Healt
     } catch (e) { setError(errorText(e)); }
   };
 
-  const selectBlock = (block: Block) => { setSelected(block); setAnswer(null); };
+  const selectBlock = (block: Block) => { setSelected(block); setSubmitted(null); setAnswer(null); };
   return (
     <section className="space-y-4">
       <header className="flex flex-wrap items-center gap-2">
@@ -202,26 +256,40 @@ export default function MedicalReportScanner({ record, onBack }: { record: Healt
             </div>
             <div className="space-y-2 p-3">
               {!scan && <p className="text-sm text-muted-foreground">Scan this page to extract text. Selecting a region links it to the source.</p>}
-              {scan && <p className="text-xs text-muted-foreground">{scan.method === "ocr" ? "OCR" : "Embedded PDF text"} · {scan.blocks.length} text regions · all unverified. Amber = low OCR confidence. No automatic interpretation of X-rays, scans or anatomical drawings.</p>}
+              {scan && <p className="text-xs text-muted-foreground">{scan.method === "ocr" ? "OCR" : "Embedded PDF text"} · {scan.blocks.length} text regions · all unverified. Amber = low OCR confidence. Visual readings are tentative; no automatic image diagnosis.</p>}
               {scan?.state === "unreadable" && <p role="alert" className="text-sm text-amber-700">No readable text. Refer to the original and ask your clinician.</p>}
+              {language !== "en" && scan && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={translateLabels} onChange={e => setTranslateLabels(e.target.checked)} />{t.labels}</label>}
               {translationStatus && <p role="status" className="text-sm text-muted-foreground">{translationStatus}</p>}
-              {selected && <div className="rounded-md border border-primary p-3"><p className="font-medium text-sm">Selected region · {selected.id}</p><p className="whitespace-pre-wrap break-words text-sm">{translated[selected.id] || selected.text}</p>{translated[selected.id] && <p className="mt-1 text-xs text-muted-foreground">Source: {selected.text}</p>}<Button variant="ghost" size="sm" onClick={() => setSelected(null)}>Clear selection</Button></div>}
-              <div className="max-h-52 space-y-1 overflow-auto">
+              {selected && <div className="rounded-md border border-primary p-3"><p className="font-medium text-sm">Selected region · {selected.id}</p><p className="whitespace-pre-wrap break-words text-sm">{translated[selected.id] || selected.text}</p>{translated[selected.id] && <p className="mt-1 text-xs text-muted-foreground">Source: {selected.text}</p>}<Button variant="ghost" size="sm" onClick={() => { setSelected(null); setSubmitted(null); }}>Clear selection</Button></div>}
+              <section className="space-y-3 border-t pt-3" aria-label={t.summary}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold">{t.summary}</h3>
+                  <select aria-label="Summary scope" className="rounded border bg-background p-2 text-xs" value={summaryScope} onChange={e => setSummaryScope(e.target.value as "page" | "all")}>
+                    <option value="page">{t.page}</option><option value="all">{t.all}</option>
+                  </select>
+                </div>
+                <p className="text-xs text-muted-foreground">{t.review}</p>
+                {!scanned.length && <p className="text-sm text-muted-foreground">{t.scanFirst}</p>}
+                {summaryBusy && <div className="flex flex-wrap items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /><span role="status" className="text-xs">{summaryBusy}</span><Button size="sm" variant="ghost" onClick={() => { summaryWork.current?.abort(); setSummaryBusy(""); }}>{t.stop}</Button></div>}
+                {summaryError && <p role="alert" className="text-sm text-destructive">{summaryError}</p>}
+                {scanned.length > 0 && <Button size="sm" variant="outline" disabled={!!progress || !!summaryBusy} onClick={refreshSummary}>{t.retry}</Button>}
+                {summaries.some(s => s.status === "unavailable") && <p className="rounded border border-amber-500/50 bg-amber-50 p-2 text-xs text-amber-900">{t.noModel}</p>}
+                {overall && <div className="rounded-lg border p-3"><h4 className="mb-2 font-semibold">{t.all} · {t.summary}</h4><ExplanationContent result={overall} language={language} onSource={jumpToSource} /></div>}
+                {summaries.map(s => <PageSummary key={s.page} result={s} language={language} onSource={jumpToSource} />)}
+              </section>
+              {scan && <details className="rounded border p-2"><summary className="cursor-pointer text-sm font-medium">{t.raw}</summary><div className="mt-2 max-h-52 space-y-1 overflow-auto">
                 {scan?.blocks.map((block, index) => <button key={block.id} onClick={() => selectBlock(block)} className={`block w-full rounded border p-2 text-left text-sm break-words ${selected?.id === block.id ? "border-primary" : ""}`}><span className="text-xs text-muted-foreground">{index + 1} · {block.confidence === null ? "PDF text" : `${Math.round(block.confidence * 100)}% OCR`}</span><div>{translated[block.id] || block.text}</div>{translated[block.id] && <div className="text-xs text-muted-foreground">Source: {block.text}</div>}</button>)}
-              </div>
+              </div></details>}
             </div>
           </div>
         </div>
         <div className="space-y-3 rounded-xl border bg-card p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Report highlights & questions</h3><Button variant="outline" disabled={asking || !scanned.length || !!progress} onClick={() => ask(true)}>Find report highlights</Button></div>
-          <p className="text-sm text-muted-foreground">Results cite scanned text only. They may be incomplete or inaccurate and cannot diagnose or recommend treatment. For medical decisions, consult your clinician.</p>
-          <label className="block text-sm font-medium" htmlFor="report-question">Ask about {selected ? `selected region ${selected.id}` : "this report"}</label>
-          <div className="flex flex-wrap gap-2"><input id="report-question" className="min-w-0 flex-1 rounded border bg-background p-2" maxLength={1000} placeholder="What does the report say about this finding?" value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !asking && scanned.length && !progress) ask(); }} /><Button disabled={asking || !scanned.length || !!progress || (!question.trim() && !selected)} onClick={() => ask()}>{asking ? "Finding evidence…" : "Find evidence"}</Button></div>
-          {answer && <div className="space-y-2" aria-live="polite">
-            <p className="text-sm font-medium">{answer.message}</p><p className="text-xs text-muted-foreground">Coverage: {answer.pages_scanned.length} / {answer.total_pages} pages processed · {answer.method === "local_model" ? "Local AI selected excerpts" : "Extractive retrieval"}</p>
-            {answer.translation.status !== "source" && <p className="text-xs text-muted-foreground">{answer.translation.message}</p>}
-            {answer.evidence.map(b => <div key={b.id} className="rounded-lg border p-3 text-sm break-words"><Button variant="link" className="h-auto p-0" disabled={!!progress} onClick={() => { setPage(b.page); if (page === b.page) selectBlock(b); }}>Page {b.page} · {b.id}</Button><p>{answer.translation.translations[b.id] || b.text}</p>{answer.translation.translations[b.id] && <p className="text-xs text-muted-foreground">Source: {b.text}</p>}</div>)}
-          </div>}
+          <h3 className="font-semibold">{t.ask}</h3>
+          <p className="text-sm text-muted-foreground">{t.review}</p>
+          <label className="block text-sm font-medium" htmlFor="report-question">{selected ? `${t.selected} ${selected.id}` : t.ask}</label>
+          <div className="flex flex-wrap gap-2"><input id="report-question" className="min-w-0 flex-1 rounded border bg-background p-2" maxLength={1000} placeholder={t.placeholder} value={question} onChange={e => setQuestion(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !asking && scanned.length && !progress) ask(); }} /><Button disabled={asking || !scanned.length || !!progress || (!question.trim() && !selected)} onClick={ask}>{asking ? t.asking : t.askButton}</Button></div>
+          {answer && <ExplanationContent result={answer} language={language} onSource={jumpToSource} />}
+
         </div>
       </>}
     </section>

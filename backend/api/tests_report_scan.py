@@ -148,3 +148,70 @@ class ReportAPITests(TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertEqual(self.client.delete(self.base).status_code, 204)
         self.assertEqual(ReportScanPage.objects.count(), 0)
+
+    def test_understanding_and_hindi_question_integration(self):
+        from api.models import ReportVisualPage
+        block = {"id": "p1-b1", "page": 1, "text": "Result: 123.4 mg/dL", "bbox": [.1,.1,.5,.1], "review_required": True, "confidence": .9}
+        payload = {"page": 1, "width": 1600, "height": 500, "method": "ocr", "blocks": [block], "state": "review_required"}
+        status = {"ready": True, "vision_ready": True, "model": "test-local", "vision_model": "test-local", "message": "test"}
+        visual = {"kind": "laboratory", "elements": ["table", "handwriting"], "text": ["Handwritten label"]}
+        with patch("api.report_views.extract_page", return_value=payload):
+            self.assertEqual(self.client.post(self.base + "scan/pages/1/", {}, format="json").status_code, 200)
+        with patch("api.report_views.model_status", return_value=status), patch("api.report_views.visual_page", return_value=visual) as read, patch("api.report_understanding.model_json") as model:
+            model.return_value = {"sections": [{"kind": "recorded_finding", "text": "रिपोर्ट में 123.4 mg/dL लिखा है।", "source_ids": ["p1-b1"]}]}
+            r = self.client.post(self.base + "scan/understanding/", {"page": 1, "language": "hi"}, format="json")
+            self.assertEqual(r.status_code, 200, r.data)
+            self.assertEqual(r.data["status"], "review_required")
+            self.assertEqual(r.data["kind"], "laboratory")
+            self.assertEqual(r.data["sections"][0]["text"], "रिपोर्ट में 123.4 mg/dL लिखा है।")
+            self.assertEqual(r.data["evidence"][0]["id"], "p1-b1")
+            self.assertEqual(r.data["visual_candidates"][0]["origin"], "vision_candidate")
+            self.assertIsNone(r.data["visual_candidates"][0]["bbox"])
+            model.return_value = {"sections": [{"kind": "recorded_finding", "text": "रिपोर्ट में 123.4 mg/dL लिखल बा।", "source_ids": ["p1-b1"]}]}
+            r = self.client.post(self.base + "scan/understanding/", {"page": 1, "language": "bho"}, format="json")
+            self.assertEqual(r.data["status"], "review_required")
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(ReportVisualPage.objects.count(), 1)
+            r = self.client.post(self.base + "scan/answer/", {"question": "रिपोर्ट क्या कहना चाहती है?", "language": "hi"}, format="json")
+            self.assertEqual(r.data["status"], "review_required")
+            self.assertEqual(r.data["sections"][0]["source_ids"], ["p1-b1"])
+            r = self.client.post(self.base + "scan/answer/", {"question": "इस हिस्से का अर्थ?", "language": "hi", "selected_ids": ["p1-b1"], "page": 1}, format="json")
+            self.assertEqual(r.data["status"], "review_required")
+            self.assertEqual(model.call_args.args[1]["scope"], "selected source region with adjacent context")
+            model.return_value = {"sections": [{"kind": "recorded_finding", "text": "रिपोर्ट में 999 mg/dL लिखा है।", "source_ids": ["p1-b1"]}]}
+            r = self.client.post(self.base + "scan/answer/", {"question": "रिपोर्ट का सारांश", "language": "hi"}, format="json")
+            self.assertEqual(r.data["sections"], [])
+            self.assertEqual(r.data["status"], "insufficient_evidence")
+            r = self.client.post(self.base + "scan/answer/", {"question": "Explain", "selected_ids": ["other-patient-id"]}, format="json")
+            self.assertEqual(r.status_code, 400)
+        self.client.force_authenticate(self.bob)
+        for endpoint, body in [("scan/understanding/", {"page": 1}), ("scan/answer/", {"question": "Summary"})]:
+            self.assertEqual(self.client.post(self.base + endpoint, body, format="json").status_code, 404)
+
+    def test_model_unavailable_is_explicit_not_fake_summary(self):
+        block = {"id": "p1-b1", "page": 1, "text": "Cardiology report", "bbox": [.1,.1,.5,.1], "review_required": True, "confidence": .9}
+        payload = {"page": 1, "width": 1600, "height": 500, "method": "ocr", "blocks": [block], "state": "review_required"}
+        status = {"ready": False, "vision_ready": False, "model": "test-local", "vision_model": "test-local", "message": "test"}
+        with patch("api.report_views.extract_page", return_value=payload):
+            self.client.post(self.base + "scan/pages/1/", {}, format="json")
+        with patch("api.report_views.model_status", return_value=status), patch("api.report_understanding.model_json") as model:
+            r = self.client.post(self.base + "scan/understanding/", {"page": 1, "language": "hi"}, format="json")
+            self.assertEqual(r.data["status"], "unavailable")
+            self.assertEqual(r.data["sections"], [])
+            self.assertEqual(r.data["kind"], "cardiology_report")
+            self.assertIn("उपलब्ध नहीं", r.data["message"])
+            model.assert_not_called()
+
+
+class UnderstandingValidationTests(TestCase):
+    def test_source_ids_values_and_requested_script(self):
+        from .report_understanding import valid_sections, attach_visual
+        data = [{"id": "p1-b1", "page": 1, "text": "Result 100 mg/dL", "bbox": [.1,.1,.2,.1], "confidence": .9, "review_required": True}]
+        b = attach_visual(data, {"text": ["Tentative label 50%"]}, 1)
+        def result(text, source):
+            return {"sections": [{"kind": "recorded_finding", "text": text, "source_ids": [source]}]}
+        self.assertFalse(valid_sections(result("परिणाम 101 mg/dL", "p1-b1"), b, "hi"))
+        self.assertFalse(valid_sections(result("परिणाम 100 mg/dL", "invented"), b, "hi"))
+        self.assertFalse(valid_sections(result("Result 100 mg/dL", "p1-b1"), b, "hi"))
+        self.assertTrue(valid_sections(result("संभावित लिखावट 50%", "p1-v1"), b, "hi")[0]["uncertain"])
+        self.assertTrue(valid_sections(result("परिणाम 100 mg/dL", "p1-b1"), b, "hi"))

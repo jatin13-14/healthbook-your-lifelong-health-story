@@ -1,8 +1,10 @@
 """Optional local-only model adapter. Model output cannot change source evidence."""
+import base64
 import json
 import os
 import re
 import urllib.request
+import threading
 
 LANGUAGES = {
     "en": "English", "hi": "Hindi", "bho": "Bhojpuri", "bn": "Bengali", "mr": "Marathi",
@@ -16,27 +18,66 @@ class LanguageUnavailable(Exception):
     pass
 
 
-def model_json(system, data, timeout=60):
-    model = os.environ.get("OLLAMA_REPORT_MODEL", "").strip()
-    if not model:
-        raise LanguageUnavailable("Local translation/AI is not configured. Set OLLAMA_REPORT_MODEL after installing a suitable model.")
-    request = urllib.request.Request("http://127.0.0.1:11434/api/chat",
-        data=json.dumps({"model": model, "stream": False, "format": "json",
-                         "options": {"temperature": 0, "num_ctx": 4096},
-                         "messages": [{"role": "system", "content": system},
-                                      {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]}).encode(),
-        headers={"Content-Type": "application/json"})
+DEFAULT_VISION_MODEL = "qwen3-vl:2b"
+MODEL_SLOT = threading.BoundedSemaphore(1)
+OLLAMA_BASE = "http://127.0.0.1:11434"
+
+
+def local_opener():
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
+def model_status():
+    """Discover locally installed models; don't silently select a cloud model."""
+    text_model = os.environ.get("OLLAMA_REPORT_MODEL", "").strip() or DEFAULT_VISION_MODEL
+    vision_model = os.environ.get("OLLAMA_REPORT_VISION_MODEL", "").strip() or DEFAULT_VISION_MODEL
+    def safe(name):
+        return bool(re.fullmatch(r"[a-zA-Z0-9_.:/-]{1,100}", name)) and "cloud" not in name.casefold()
     try:
-        # Don't use a system HTTP proxy or redirect patient content to another host.
-        class NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *args, **kwargs):
-                return None
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-        with opener.open(request, timeout=timeout) as response:
+        with local_opener().open(OLLAMA_BASE + "/api/tags", timeout=2) as response:
+            payload = json.loads(response.read(256_000))
+        installed = {m.get("name") or m.get("model") for m in payload.get("models", []) if isinstance(m, dict)}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {"ready": False, "vision_ready": False, "model": text_model, "vision_model": vision_model,
+                "message": "Start local Ollama and install the report model."}
+    ready = safe(text_model) and text_model in installed
+    vision = safe(vision_model) and vision_model in installed
+    return {"ready": ready, "vision_ready": vision, "model": text_model, "vision_model": vision_model,
+            "message": "Local model available. Outputs require verification." if ready else
+                       "Install the configured local model. No external AI is contacted."}
+
+
+def model_json(system, data, timeout=120, *, model=None, image=None, schema=None):
+    status = model_status()
+    model = model or status["model"]
+    if not ((status["ready"] and model == status["model"] and image is None)
+            or (status["vision_ready"] and model == status["vision_model"])):
+        raise LanguageUnavailable("Local report model unavailable. Start Ollama and install the configured model.")
+    message = {"role": "user", "content": json.dumps(data, ensure_ascii=False)}
+    if image is not None:
+        message["images"] = [base64.b64encode(image).decode("ascii")]
+    request = urllib.request.Request(OLLAMA_BASE + "/api/chat",
+        data=json.dumps({"model": model, "stream": False, "format": schema or "json",
+                         "think": False, "keep_alive": "2m",
+                         "options": {"temperature": 0, "num_ctx": 6144, "num_predict": 1200},
+                         "messages": [{"role": "system", "content": system}, message]}).encode(),
+        headers={"Content-Type": "application/json"})
+    if not MODEL_SLOT.acquire(timeout=timeout):
+        raise LanguageUnavailable("Local model is busy. Please retry.")
+    try:
+        with local_opener().open(request, timeout=timeout) as response:
             payload = json.loads(response.read(512_000))
-        return json.loads(payload["message"]["content"])
+        result = json.loads(payload["message"]["content"])
+        if not isinstance(result, dict) or payload.get("done_reason") == "length":
+            raise ValueError("Incomplete model response")
+        return result
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise LanguageUnavailable("Local model is temporarily unavailable or returned invalid output.") from exc
+    finally:
+        MODEL_SLOT.release()
 
 
 def translate(blocks, language):

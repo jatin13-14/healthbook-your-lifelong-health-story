@@ -12,9 +12,10 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from .models import HealthRecord, ReportScanPage
+from .models import HealthRecord, ReportScanPage, ReportVisualPage
 from .report_ocr import FORMATS, ScanError, page_count, render_page, extract_page, ranked_evidence, installed_languages
-from .report_language import LANGUAGES, translate, select_evidence
+from .report_language import LANGUAGES, translate, select_evidence, model_status, LanguageUnavailable
+from .report_understanding import document_kind, visual_page, attach_visual, explain
 
 MAX_BYTES = 64 * 1024 * 1024
 LANG_RE = re.compile(r"[a-z]{3}(?:\+[a-z]{3}){0,2}")
@@ -141,8 +142,9 @@ def metadata(request, pk):
         languages = []
     cached = list(ReportScanPage.objects.filter(record=record, source_sha256=digest)
                   .values_list("source_language", "page"))
+    status = model_status()
     return no_store(Response({"pages": count, "source_sha256": digest, "source_languages": languages,
-                     "languages": LANGUAGES, "translation_configured": bool(os.environ.get("OLLAMA_REPORT_MODEL")),
+                     "languages": LANGUAGES, "translation_configured": status["ready"], "ai": status,
                      "cached": cached, "extension": path.suffix}))
 
 
@@ -232,3 +234,78 @@ def question(request, pk):
                      "status": "review_required" if evidence else "insufficient_evidence",
                      "message": "Related source excerpts only; not a diagnosis or treatment recommendation." if evidence
                      else "No reliable matching excerpts found in scanned pages. Scan more pages or select a text region."}))
+
+
+def get_visual(scan, path, status, *, create=False):
+    """Cache page-level visual candidates independently of the selected output language."""
+    if not status["vision_ready"]:
+        return None, "unavailable"
+    key = "v1:" + status["vision_model"]
+    cached = ReportVisualPage.objects.filter(scan=scan, model_key=key).first()
+    if cached:
+        return cached.payload, "review_required"
+    if not create:
+        return None, "not_processed"
+    try:
+        payload = visual_page(path, scan.page, status["vision_model"])
+    except (ScanError, LanguageUnavailable):
+        return None, "unavailable"
+    cached, _ = ReportVisualPage.objects.get_or_create(scan=scan, model_key=key, defaults={"payload": payload})
+    return cached.payload, "review_required"
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def understanding(request, pk):
+    """Return a source-linked, target-language explanation for a scanned page."""
+    record, path, digest = source(request, pk)
+    language, target_language = lang(request), target(request)
+    page = request.data.get("page")
+    if type(page) is not int or not 1 <= page <= 60:
+        raise ValidationError("Select a scanned page.")
+    scan = get_object_or_404(ReportScanPage, record=record, source_sha256=digest,
+                             source_language=language, page=page)
+    status = model_status()
+    visual, visual_status = get_visual(scan, path, status, create=True)
+    blocks = attach_visual(scan.payload["blocks"], visual, page)
+    result = explain(blocks, target_language, ready=status["ready"])
+    kind = document_kind(scan.payload["blocks"])
+    if visual and visual["kind"] != "unknown":
+        kind = visual["kind"]
+    return no_store(Response({**result, "language": target_language, "page": page, "kind": kind,
+                              "elements": visual["elements"] if visual else [],
+                              "visual_status": visual_status, "visual_candidates": [b for b in blocks if b["origin"] == "vision_candidate"],
+                              "text_regions": len(scan.payload["blocks"]), "source_method": scan.payload["method"],
+                              "model": status["model"], "total_pages": page_count(path),
+                              "pages_scanned": list(ReportScanPage.objects.filter(record=record, source_sha256=digest,
+                                            source_language=language).order_by("page").values_list("page", flat=True))}))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def answer_report(request, pk):
+    record, path, digest = source(request, pk)
+    language, target_language = lang(request), target(request)
+    query, selected = request.data.get("question", ""), request.data.get("selected_ids", [])
+    scoped_page = request.data.get("page")
+    if (not isinstance(query, str) or len(query) > 1000 or not isinstance(selected, list) or len(selected) > 20
+        or any(not isinstance(i, str) for i in selected) or (not query.strip() and not selected)
+        or (scoped_page is not None and (type(scoped_page) is not int or not 1 <= scoped_page <= 60))):
+        raise ValidationError("Enter a question or select a source region.")
+    scans = list(ReportScanPage.objects.filter(record=record, source_sha256=digest, source_language=language).order_by("page"))
+    status = model_status()
+    blocks = []
+    for scan in scans:
+        if scoped_page is not None and scan.page != scoped_page:
+            continue
+        # Q&A reads already-processed vision candidates. Never run 60 image model
+        # calls from a single HTTP question; the page summary prepares these.
+        visual, _ = get_visual(scan, path, status)
+        blocks.extend(attach_visual(scan.payload["blocks"], visual, scan.page))
+    if any(i not in {b["id"] for b in blocks} for i in selected):
+        raise ValidationError("Unknown or out-of-scope region.")
+    if not query.strip():
+        query = "Explain the selected visible text."
+    answer = explain(blocks, target_language, query=query, selected=selected, ready=status["ready"])
+    return no_store(Response({**answer, "language": target_language, "model": status["model"],
+                             "pages_scanned": [s.page for s in scans], "total_pages": page_count(path)}))

@@ -17,6 +17,8 @@ urlpatterns = [
     path("health-records/<uuid:pk>/scan/pages/<int:page>/", report_views.scan_page),
     path("health-records/<uuid:pk>/scan/translation/", report_views.translation),
     path("health-records/<uuid:pk>/scan/question/", report_views.question),
+    path("health-records/<uuid:pk>/scan/understanding/", report_views.understanding),
+    path("health-records/<uuid:pk>/scan/answer/", report_views.answer_report),
     path("medications/", views.MedicationListCreate.as_view()),
     path("medications/<uuid:pk>/", views.MedicationDetail.as_view()),
     path("emergency-profiles/", views.emergency_profile_create),
