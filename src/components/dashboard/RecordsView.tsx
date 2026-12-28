@@ -1,3 +1,6 @@
+import { useState } from "react";
+import MedicalReportScanner from "./MedicalReportScanner";
+import type { HealthRecord } from "@/hooks/useHealthRecords";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FileText, Stethoscope, Pill, Syringe, Activity, ArrowLeft, Trash2, Loader2, ExternalLink, Paperclip, Calendar, FileStack } from "lucide-react";
@@ -15,6 +18,7 @@ const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
 const dateOpts: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
 
 export default function RecordsView({ onBack }: { onBack: () => void }) {
+  const [activeRecord, setActiveRecord] = useState<HealthRecord | null>(null);
   const { records, isLoading, deleteRecord } = useHealthRecords();
   const { toast } = useToast();
 
@@ -27,6 +31,8 @@ export default function RecordsView({ onBack }: { onBack: () => void }) {
       toast({ title: "Error", description: msg, variant: "destructive" });
     }
   };
+
+  if (activeRecord) return <MedicalReportScanner key={activeRecord.id} record={activeRecord} onBack={() => setActiveRecord(null)} />;
 
   return (
     <div>
@@ -82,16 +88,15 @@ export default function RecordsView({ onBack }: { onBack: () => void }) {
                         </dt>
                         <dd>
                           {r.file_url ? (
-                            <a
-                              href={r.file_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                            <button
+                              type="button"
+                              onClick={() => setActiveRecord(r)}
                               className="inline-flex items-center gap-1.5 rounded-md border bg-muted/50 px-2.5 py-1.5 text-primary hover:bg-muted transition-colors"
                             >
                               <Paperclip className="h-3.5 w-3.5" />
-                              <span>View / download document</span>
+                              <span>View report</span>
                               <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
+                            </button>
                           ) : (
                             <span className="text-muted-foreground">No document uploaded</span>
                           )}
