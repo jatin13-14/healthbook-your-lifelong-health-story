@@ -458,3 +458,30 @@ export interface PatientListApi {
 export async function apiPatientsList(userId: string): Promise<PatientListApi[]> {
   return dataApiRequest<PatientListApi[]>("GET", "/api/patients/", userId);
 }
+
+// Report scanner uses authenticated, non-cacheable requests. Never expose private file references as URLs.
+export async function reportRequest<T>(id: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(`${getApiBase()}/api/health-records/${encodeURIComponent(id)}/${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    cache: "no-store",
+    headers: dataApiHeaders("", body !== undefined),
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(typeof error.detail === "string" ? error.detail : JSON.stringify(error) || response.statusText);
+  }
+  return response.json();
+}
+
+export async function reportBlob(id: string, path: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${getApiBase()}/api/health-records/${encodeURIComponent(id)}/${path}`, {
+    headers: dataApiHeaders("", false), cache: "no-store", signal,
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(typeof error.detail === "string" ? error.detail : "Could not load the original report.");
+  }
+  return response.blob();
+}

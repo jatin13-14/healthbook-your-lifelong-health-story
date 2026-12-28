@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import views, report_views
 
 urlpatterns = [
     path("auth/login/", views.login_user),
@@ -11,6 +11,12 @@ urlpatterns = [
     path("health-records/", views.HealthRecordListCreate.as_view()),
     path("health-records/upload/", views.health_record_upload),
     path("health-records/<uuid:pk>/", views.HealthRecordDetail.as_view()),
+    path("health-records/<uuid:pk>/original/", report_views.original),
+    path("health-records/<uuid:pk>/scan/", report_views.metadata),
+    path("health-records/<uuid:pk>/scan/pages/<int:page>/image/", report_views.page_image),
+    path("health-records/<uuid:pk>/scan/pages/<int:page>/", report_views.scan_page),
+    path("health-records/<uuid:pk>/scan/translation/", report_views.translation),
+    path("health-records/<uuid:pk>/scan/question/", report_views.question),
     path("medications/", views.MedicationListCreate.as_view()),
     path("medications/<uuid:pk>/", views.MedicationDetail.as_view()),
     path("emergency-profiles/", views.emergency_profile_create),

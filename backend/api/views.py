@@ -1,8 +1,6 @@
 import uuid
-from pathlib import Path
 from django.conf import settings
 from django.contrib.auth import get_user_model, authenticate, logout
-from django.core.files.storage import default_storage
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.decorators import api_view, permission_classes
@@ -10,6 +8,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .report_views import owner, new_attachment, resolve_attachment, owned_record
 from .models import EmergencyProfile, HealthRecord, Medication, Patient, Doctor, Role
 from .serializers import (
     EmergencyProfileSerializer,
@@ -276,23 +275,18 @@ class HealthRecordListCreate(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        user_id = request.query_params.get("user_id")
-        resolved, err = _resolve_user_id_to_uuid(user_id)
-        if err:
-            return err
-        qs = HealthRecord.objects.filter(user_id=resolved)
-        serializer = HealthRecordSerializer(qs, many=True)
-        return Response(serializer.data)
+        qs = HealthRecord.objects.filter(user_id=owner(request))
+        return Response(HealthRecordSerializer(qs, many=True).data)
 
     def post(self, request):
-        user_id = request.data.get("user_id") or request.query_params.get("user_id")
-        resolved, err = _resolve_user_id_to_uuid(user_id)
-        if err:
-            return err
-        data = dict(request.data)
-        data["user_id"] = str(resolved)
+        patient = owner(request)
+        data = request.data.copy()
+        data["user_id"] = str(patient)
         serializer = HealthRecordSerializer(data=data)
         serializer.is_valid(raise_exception=True)
+        ref = serializer.validated_data.get("file_url")
+        if ref:
+            resolve_attachment(patient, ref)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
@@ -303,21 +297,14 @@ def health_record_upload(request):
     uploaded_file = request.FILES.get("file")
     if not uploaded_file:
         return Response({"detail": "Choose a document to upload."}, status=status.HTTP_400_BAD_REQUEST)
-    if uploaded_file.size > 15 * 1024 * 1024:
-        return Response({"detail": "Documents must be 15 MB or smaller."}, status=status.HTTP_400_BAD_REQUEST)
-    extension = Path(uploaded_file.name).suffix.lower()
-    if extension not in {".pdf", ".jpg", ".jpeg", ".png", ".webp"}:
-        return Response({"detail": "Upload a PDF, JPG, PNG, or WEBP file."}, status=status.HTTP_400_BAD_REQUEST)
-
-    stored_name = default_storage.save(f"health_records/{uuid.uuid4().hex}{extension}", uploaded_file)
-    return Response({"file_url": default_storage.url(stored_name)}, status=status.HTTP_201_CREATED)
+    return Response({"file_url": new_attachment(request, uploaded_file)}, status=status.HTTP_201_CREATED)
 
 
 class HealthRecordDetail(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, pk):
-        HealthRecord.objects.filter(id=pk).delete()
+        owned_record(request, pk).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

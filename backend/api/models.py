@@ -471,3 +471,17 @@ class Referral(models.Model):
 
     class Meta:
         ordering = ["-referral_date", "-created_at"]
+
+
+class ReportScanPage(models.Model):
+    """Unverified source evidence; invalidated when original bytes change."""
+    record = models.ForeignKey(HealthRecord, on_delete=models.CASCADE, related_name="scan_pages")
+    source_sha256 = models.CharField(max_length=64)
+    source_language = models.CharField(max_length=32)
+    page = models.PositiveIntegerField()
+    payload = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["record", "source_sha256", "source_language", "page"],
+                                               name="unique_report_scan_page")]
